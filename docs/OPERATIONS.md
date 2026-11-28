@@ -129,6 +129,18 @@ Resetting a partial download is confined to the updater home and a strictly vali
 
 The V3 deployer remains the final authority for candidate testing, production backup, service switch, readiness verification and automatic rollback.
 
+### Emergency local hotfix on the production tree
+
+The normal path is always a tested `master` commit built into a V3 Release. A hotfix may touch the production tree directly only while a Release is being prepared, and only in this order:
+
+1. Create a worktree from the **deployed** commit, not from `master` when the two differ: `git -C <prod> worktree add <dev-tree> -b hotfix/<task> <deployed-sha>`.
+2. Commit the runtime change together with its regression test. `ops/run_service.ps1` compares runtime files against `build-info.json` and refuses managed startup on a mismatch, so an uncommitted working-tree edit can never be deployed.
+3. `git -C <prod> checkout <hotfix-sha>`; production stays on a detached HEAD, exactly like a normal deployment.
+4. Regenerate metadata: `powershell -ExecutionPolicy Bypass -File scripts\Generate-BuildInfo.ps1 -Release hotfix-<task>-<sha12>`.
+5. Run the supervisor's own gate before restarting anything: dot-source `scripts\RuntimeSourceManifest.ps1` and call `Assert-RuntimeSourceManifest` against `build-info.json`'s `source_manifest`. A failure here means the service would refuse to start after the restart.
+6. Restart `LOLDataSystem`, then verify by behaviour (the page returns 200, the listening PID actually changed), not by the restart command's exit code.
+7. Roll back with `git checkout <previous-sha>` plus the backed-up `build-info.json`, then restart again. Ship the change through the normal Release flow afterwards; a hotfix must not stay a local-only commit forever.
+
 ## Development verification gates
 
 ### Ruff correctness gate

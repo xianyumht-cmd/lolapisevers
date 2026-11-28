@@ -137,3 +137,13 @@
   3. WebUI 的“最终/生效”预览优先消费服务端 canonical resolver 返回的 value + source；浏览器若自行推导，必须与 runtime 共用同一优先级并有 parity regression。
   4. 回归至少覆盖：global default、feature/profile、显式 group override、完全继承/无 override 四层，并断言 runtime delivery 与 WebUI/API preview 一致。
   5. 发现 drift 时修共享契约和测试，不能只改页面标签或只改 runtime 分支。Issue #98 跟踪当前查询输出优先级缺陷。
+
+## 2026-11-28 — 页面壳被控制面鉴权拦住，浏览器只看到 JSON 401
+
+- **现象**：配置 `WEBUI_ADMIN_TOKEN` 后，浏览器打开 `http://127.0.0.1:6178/image-cache` 只显示 `{"ok":false,"error":"admin token required",...}`；`/parser-center`、`/parser-center/secrets`、`/parser-center/advanced`、`/parser-center/report-queue`、`/query-console/lolban` 同样是 JSON 401，而总览页的快捷入口正指向其中几项。加 `?token=` 后缀无效。
+- **根因**：`lanzou_update_push_api_server/security.py` 的 `PUBLIC_PATHS` 是手工白名单，这 6 个页面路由从未登记。`control_api_guard` 只读 `x-admin-token` 或 `Authorization: Bearer`，不接受 query 参数；`WEBUI_ADMIN_TOKEN` 为空时 loopback 直接放行，所以开发期完全不暴露。一旦配置 token，页面壳也被拦截，而浏览器地址栏无法附加自定义 header，页面从浏览器端永久不可达。这是页面/数据白名单漂移，不是 token 用法问题。
+- **防止复发**：
+  1. 契约：HTML 页面壳一律公开，数据端点一律放 `/admin/` 下由 `control_api_guard` 保护；`PUBLIC_PATHS` 里不允许出现 `/admin/` 路径。
+  2. `tests/test_control_page_auth_parity.py` 枚举 `create_app()` 注册的全部 `HTMLResponse` GET 路由，断言每个页面壳公开、每个数据端点仍受保护；新增页面忘登记会直接失败。
+  3. 排查同类现象先看 `/security/status`：`token_configured=true` 时那份 401 JSON 是预期拦截体，不是页面渲染故障，不要靠“重启服务/换端口”猜。
+  4. 任何“给 URL 加 token 后缀”的临时方案都不成立，改动必须落在共享鉴权白名单或页面内 token UI 上。
