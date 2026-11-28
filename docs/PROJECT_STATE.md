@@ -6,8 +6,9 @@
 
 - 现象与根因见 `PITFALLS.md` 同名条目。修复在 `lanzou_update_push_api_server/security.py` 的 `PUBLIC_PATHS` 补登记 `/image-cache`、`/parser-center`、`/parser-center/secrets`、`/parser-center/advanced`、`/parser-center/report-queue`、`/query-console/lolban`；`/admin/*` 数据端点鉴权不变，页面壳本身仍是静态 HTML，不含服务端数据。
 - 新增 `tests/test_control_page_auth_parity.py` 守住“页面壳公开 / 数据端点受保护”契约，防止下一个新页面重犯。
-- 生产基线事实：部署 commit 是 detached 的 `d226080`（`build-info.json` release `full-bug-repair-20260801-d226080725f5`，manifest 117 文件 / aggregate `20b6474d…304e55`）；`master` 在 `f3f4776`，比生产线少 405 个 commit，二者不同源。本次修复建立在 `d226080` 上的 `hotfix/image-cache-page-auth-20261128` 分支，未推送远端、未合并 `master`；后续是否需要把这条线并回 `master` 需要单独决策。
-- 部署约束：`REQUIRE_BUILD_INFO=1`，`ops/run_service.ps1` 重启前会拿 `build-info.json` 的 source manifest 校验 runtime 文件。runtime 代码改动必须“提交 → 生产树 checkout 到该 commit → 重新生成 `build-info.json` → 预检 `Assert-RuntimeSourceManifest` → 重启”，直接改工作区文件会让服务拒绝启动；步骤见 `OPERATIONS.md` 的 Emergency local hotfix。
+- 生产部署：2026-11-28 12:24 起生产树固定在 detached `2720b42`（`build-info.json` release `hotfix-image-cache-page-auth-20261128-2720b42f14b6`，manifest 117 文件 / aggregate `31af52c0…c264bfc`，`dirty=false`）。`LOLDataSystem` 重启后 5001 `/health` 与 6178 均正常，6 个页面壳实测 200，`/admin/*` 无 token 仍 401。回滚目标是上一个部署 commit `d226080`，旧元数据备份为 `build-info.json.bak.20261128-122444`。
+- 分支状态：`hotfix/image-cache-page-auth-20261128` 基于 `d226080`，已提交但**未推送远端、未合并 `master`**。`master` 在 `f3f4776`，比这条线少 405 个 commit 且不同源，把生产线并回 `master` 属于独立的历史决策，需要单独确认后再做。
+- 部署约束：`REQUIRE_BUILD_INFO=1`，`ops/run_service.ps1` 重启前用 `build-info.json` 的 source manifest 校验 117 个 runtime 文件。runtime 代码改动必须“提交 → 生产树 checkout 到该 commit → 重新生成 `build-info.json` → 预检 `Assert-RuntimeSourceManifest` → 重启”，直接改工作区文件会让服务拒绝启动；步骤见 `OPERATIONS.md` 的 Emergency local hotfix。
 
 ## Phase 1 code hygiene and safety gate — PR #110
 
