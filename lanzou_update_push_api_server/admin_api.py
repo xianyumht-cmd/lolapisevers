@@ -132,6 +132,7 @@ def _main_config_summary() -> dict[str, Any]:
                 "so1_password": _mask_secret(config.so1_password),
                 "so1_headless": config.so1_headless,
                 "so1_timeout_ms": config.so1_timeout_ms,
+                "so1_transport": config.so1_transport,
             },
             "source": str(APP_ENV_PATH),
             "restart_required": True,

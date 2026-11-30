@@ -135,7 +135,10 @@
     const healthy = isHealthy(health);
     setText('mainServiceState', healthy ? '运行正常' : '需要关注');
     setText('mainServiceDetail', healthy ? '5001 健康检查通过' : healthMessage(health));
-    setText('mainServiceMessage', healthMessage(health));
+    const transport = { playwright: 'Playwright', pure: 'HTTP 候选', unavailable: '不可用' }[health.so1_transport];
+    setText('mainServiceMessage', transport
+      ? `${healthMessage(health)} · SO1: ${transport}`
+      : healthMessage(health));
     setBadge('mainServiceBadge', healthy ? '正常' : '异常', healthy ? 'success' : 'danger');
     return healthy;
   }

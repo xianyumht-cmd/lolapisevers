@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from core.config import normalize_so1_transport
 from lanzou_update_push_api_server import config_facade, management
 
 
@@ -92,6 +93,36 @@ class MainConfigFacadeTests(unittest.TestCase):
         self.assertIn('$env:APP_HOST = "0.0.0.0"', saved)
         self.assertIn('$env:SHARD_DATA_URL = "https://example.com/new-shards.json"', saved)
         self.assertIn('$env:SHARD_HERO_URL = "https://example.com/new-heroes.json"', saved)
+
+    def test_so1_config_status_uses_default_and_masks_credentials(self) -> None:
+        with patch.dict(os.environ, {}, clear=True):
+            result = config_facade.read_main_config()
+        self.assertEqual(result["so1_config_status"], {
+            "mode": "playwright", "source": "default",
+            "accounts_configured": False, "read_only": True,
+        })
+        self.local_path.write_text(
+            '$env:SO1_TRANSPORT = " PURE "\n$env:SO1_ACCOUNTS = "fixture:private-value"\n',
+            encoding="utf-8",
+        )
+        with patch.dict(os.environ, {"SO1_TRANSPORT": "playwright"}, clear=True):
+            result = config_facade.read_main_config()
+            saved = config_facade.update_main_config({"APP_PORT": "5002"})
+        self.assertEqual(result["so1_config_status"]["mode"], normalize_so1_transport(" PURE "))
+        self.assertEqual(result["so1_config_status"]["source"], "local_file")
+        self.assertTrue(result["so1_config_status"]["accounts_configured"])
+        self.assertEqual(saved["config"]["so1_config_status"], result["so1_config_status"])
+        self.assertNotIn("private-value", str(result))
+        self.assertNotIn("private-value", str(saved))
+
+    def test_so1_invalid_mode_is_not_silently_normalized_to_browser(self) -> None:
+        with patch.dict(os.environ, {"SO1_TRANSPORT": "invalid-private-value"}, clear=True):
+            result = config_facade.read_main_config()
+        self.assertEqual(result["so1_config_status"]["mode"], "invalid")
+        self.assertNotIn("invalid-private-value", str(result))
+        with self.assertRaisesRegex(ValueError, "SO1_TRANSPORT") as error:
+            normalize_so1_transport("invalid-private-value")
+        self.assertNotIn("invalid-private-value", str(error.exception))
 
     def test_invalid_integer_still_raises_validation_error(self) -> None:
         with patch.dict(os.environ, {}, clear=True):

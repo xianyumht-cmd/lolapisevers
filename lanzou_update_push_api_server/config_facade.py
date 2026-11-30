@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from core.config import normalize_so1_transport
+
 from . import management
 
 
@@ -120,9 +122,36 @@ def _apply_missing_example_values(result: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _so1_config_status() -> dict[str, Any]:
+    # Managed startup sources the local PowerShell file before starting Python.
+    # A template is not the actual on-disk configuration.
+    values = {}
+    if management.APP_ENV_PATH.exists():
+        values = management._parse_env_values(
+            management.APP_ENV_PATH.read_text(encoding="utf-8-sig")
+        )
+    raw = values.get("SO1_TRANSPORT", os.getenv("SO1_TRANSPORT"))
+    source = ("local_file" if "SO1_TRANSPORT" in values else
+              "process_environment" if raw is not None else "default")
+    try:
+        mode = normalize_so1_transport(raw)
+    except ValueError:
+        mode = "invalid"
+    return {
+        "mode": mode,
+        "source": source,
+        "accounts_configured": bool(
+            values.get("SO1_ACCOUNTS", os.getenv("SO1_ACCOUNTS", "")).strip()
+        ),
+        "read_only": True,
+    }
+
+
 def read_main_config() -> dict[str, Any]:
     _ensure_main_fields()
-    return _apply_missing_example_values(management.read_main_config())
+    result = _apply_missing_example_values(management.read_main_config())
+    result["so1_config_status"] = _so1_config_status()
+    return result
 
 
 def _validate_patch_values(patch: dict[str, Any]) -> None:
@@ -163,7 +192,9 @@ def update_main_config(patch: dict[str, Any]) -> dict[str, Any]:
             normalized_patch[key] = fallback
 
     _validate_patch_values(normalized_patch)
-    return management.update_main_config(normalized_patch)
+    result = management.update_main_config(normalized_patch)
+    result["config"] = read_main_config()
+    return result
 
 
 def lanzou_environment_overrides() -> dict[str, str]:

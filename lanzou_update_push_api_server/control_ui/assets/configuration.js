@@ -256,6 +256,12 @@
     setText('mainConfigFieldCount', fields.length);
     setText('mainConfigSecretCount', fields.filter((field) => field.type === 'secret' && field.configured).length);
     setText('mainConfigPath', data?.path || data?.source || '配置来源未知');
+    const so1 = data?.so1_config_status;
+    const modes = { playwright: 'Playwright', pure: 'HTTP 候选', invalid: '配置无效' };
+    const sources = { local_file: '本机配置', process_environment: '进程环境', default: '默认值' };
+    setText('so1ConfigStatus', so1
+      ? `SO1 配置（只读，非运行态）：${modes[so1.mode] || '未知'} · ${sources[so1.source] || '未知来源'} · 额外账号凭据${so1.accounts_configured ? '已配置' : '未配置'}`
+      : 'SO1 配置状态不可用');
   }
 
   async function loadMainConfig() {
