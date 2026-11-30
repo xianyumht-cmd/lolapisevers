@@ -1,5 +1,4 @@
 import logging
-import os
 import threading
 from typing import Optional
 
@@ -48,9 +47,8 @@ class AppContext:
         if so1_client is not None:
             self.so1_client = so1_client
         else:
-            # SO1_TRANSPORT=pure  -> 纯 HTTP 客户端（无浏览器，快 8 倍）
-            # SO1_TRANSPORT=playwright（默认） -> 旧实现
-            transport = (os.getenv("SO1_TRANSPORT") or "playwright").strip().lower()
+            # Use the validated configuration snapshot for the application.
+            transport = config.so1_transport
             client_cls = So1Client
             if transport == "pure":
                 # An explicitly selected transport must not silently fall

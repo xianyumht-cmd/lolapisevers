@@ -78,6 +78,8 @@ def stable_stringify(value: Any) -> str:
 class So1PureClient(So1Client):
     """纯 HTTP 版 So1 客户端（自包含账号池，不改动父类）"""
 
+    transport = "pure"
+
     def __init__(self, username: str, password: str,
                  headless: bool = True, timeout_ms: int = 15000) -> None:
         super().__init__(username, password, headless=headless, timeout_ms=timeout_ms)

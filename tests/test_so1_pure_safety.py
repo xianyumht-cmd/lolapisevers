@@ -79,6 +79,7 @@ class PureSafetyTests(unittest.IsolatedAsyncioTestCase):
             login.assert_not_awaited()
             dependency = await _so1_dependency(self.client)
             self.assertEqual(dependency["status"], "up")
+            self.assertEqual(dependency["transport"], "pure")
             self.assertEqual(dependency["browser_status"], "up")
             self.assertEqual(dependency["max_concurrent_pages"], 2)
 

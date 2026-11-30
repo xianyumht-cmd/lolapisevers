@@ -20,6 +20,7 @@ class AppConfig:
     so1_password: str
     so1_headless: bool
     so1_timeout_ms: int
+    so1_transport: str = "playwright"
 
     @property
     def db_config(self) -> dict:
@@ -58,6 +59,14 @@ def _strict_bool(name: str, default: bool, errors: list[str]) -> bool:
     return default
 
 
+def normalize_so1_transport(value: str | None) -> str:
+    """Canonical transport selection; do not echo invalid configuration values."""
+    transport = (value or "").strip().lower() or "playwright"
+    if transport not in {"playwright", "pure"}:
+        raise ValueError("SO1_TRANSPORT must be playwright or pure")
+    return transport
+
+
 def load_config() -> AppConfig:
     errors: list[str] = []
     app_port = _bounded_int("APP_PORT", 5001, 1, 65535, errors)
@@ -92,4 +101,5 @@ def load_config() -> AppConfig:
         so1_password=os.getenv("SO1_PASSWORD", "").strip(),
         so1_headless=so1_headless,
         so1_timeout_ms=so1_timeout_ms,
+        so1_transport=normalize_so1_transport(os.getenv("SO1_TRANSPORT")),
     )
