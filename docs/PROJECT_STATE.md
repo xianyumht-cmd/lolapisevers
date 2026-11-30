@@ -1,13 +1,21 @@
 # Project state
 
-更新时间：2026-11-28 +08:00
+更新时间：2026-11-30 +08:00
+
+## 2026-11-30 — 云端分支全量核验，生产线推送到 `master` 之前的基线
+
+- 目的：2026-11-28 的页面壳鉴权修复此前只存在于本机，需要推送到 GitHub，供外部协作者基于仓库最新代码分析账号池与并发问题。
+- 核验方法：不能用本地 `origin/*` 缓存判断云端新旧——该缓存的 `origin/master` 停在 2026-08-06，会得出“云端落后 400 个提交、184 个提交只在本机”的错误结论。改用 `git ls-remote` 读取 27 个远端分支，并在临时空仓库中用 `--filter=blob:none` 拉取全部提交与目录树逐一比对，不触碰生产工作树。
+- 核验结论：云端 `master` 顶点 `d226080`（2026-10-09 18:52）是 27 个分支中最新的一条；其余 26 个分支 tip 全部 ≤ 2026-10-09，且没有任何分支含 `master` 缺失的文件。`master` 即云端最新代码，本机生产线 = `master` + 3 个未推送提交（`2720b42`、`9b8a3d1`、`825381e`）。
+- 分支状态更正：旧表述“`master` 在 `f3f4776`、比这条线少 405 个 commit 且不同源”不成立。`f3f4776` 只是本地 `master` 指针（落后 `origin/master` 7 个提交）；`origin/master`（`d226080`）是 `9b8a3d1` 的直系祖先，`9b8a3d1..d226080` 为空，属于纯快进关系。
+- 本地工件：生产树有 10 个未跟踪项（部署备份、`config/dynamic-query-providers.json` 运行期目录、`diagnostics/` 诊断转储、4 个 0 字节残渣 `2.0.0`、`26.0.1`、`cryptography)`、`pip`）。本轮只在 `.gitignore` 里补了前四类，残渣文件属生产树清理，未在本次提交中删除。
 
 ## 2026-11-28 — 控制面页面壳鉴权白名单补齐（/image-cache 等 6 个页面）
 
 - 现象与根因见 `PITFALLS.md` 同名条目。修复在 `lanzou_update_push_api_server/security.py` 的 `PUBLIC_PATHS` 补登记 `/image-cache`、`/parser-center`、`/parser-center/secrets`、`/parser-center/advanced`、`/parser-center/report-queue`、`/query-console/lolban`；`/admin/*` 数据端点鉴权不变，页面壳本身仍是静态 HTML，不含服务端数据。
 - 新增 `tests/test_control_page_auth_parity.py` 守住“页面壳公开 / 数据端点受保护”契约，防止下一个新页面重犯。
 - 生产部署（2026-11-28 快照）：runtime 字节等于 `2720b42`（`build-info.json` release `hotfix-image-cache-page-auth-20261128-2720b42f14b6`，manifest 117 文件 / aggregate `31af52c0…c264bfc`，`dirty=false`）。生产树保持 detached，HEAD 停在 `9b8a3d1`（docs 记录提交；`docs/` 不在 runtime manifest 内，不改变校验结果）。`LOLDataSystem` 重启后 5001 `/health` 报告同一 release、6178 正常，6 个页面壳实测 200，`/admin/*` 无 token 仍 401。回滚目标是上一个部署 commit `d226080`，旧元数据备份为 `build-info.json.bak.20261128-122444`。
-- 分支状态：`hotfix/image-cache-page-auth-20261128` 基于 `d226080`，已提交但**未推送远端、未合并 `master`**。`master` 在 `f3f4776`，比这条线少 405 个 commit 且不同源，把生产线并回 `master` 属于独立的历史决策，需要单独确认后再做。
+- 分支状态（2026-11-30 按云端实测更正）：`hotfix/image-cache-page-auth-20261128` 基于 `d226080`，本地领先 3 个提交。云端 `master` 顶点就是 `d226080`，它与本分支是直系快进关系（`9b8a3d1..master` 为空），不存在“不同源”。旧的“少 405 个 commit 且不同源”表述已作废，判定依据见上一条 2026-11-30 条目。
 - 部署约束：`REQUIRE_BUILD_INFO=1`，`ops/run_service.ps1` 重启前用 `build-info.json` 的 source manifest 校验 117 个 runtime 文件。runtime 代码改动必须“提交 → 生产树 checkout 到该 commit → 重新生成 `build-info.json` → 预检 `Assert-RuntimeSourceManifest` → 重启”，直接改工作区文件会让服务拒绝启动；步骤见 `OPERATIONS.md` 的 Emergency local hotfix。
 
 ## Phase 1 code hygiene and safety gate — PR #110
