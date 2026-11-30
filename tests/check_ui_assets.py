@@ -1,12 +1,14 @@
 from pathlib import Path
 import re
-import subprocess
+import argparse
 import sys
 import traceback
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+from tests.ui_js_validation import check_javascript
 
 from lanzou_update_push_api_server.control_ui import (
     ASSET_DIRECTORY,
@@ -282,11 +284,16 @@ if parser_missing:
 Path("ui_control.generated.js").write_text(console_script, encoding="utf-8")
 parser_path = Path("ui_parser_center.generated.js")
 parser_path.write_text(parser_script, encoding="utf-8")
-subprocess.run(["node", "--check", str(operations_script_path)], check=True)
-subprocess.run(["node", "--check", str(configuration_script_path)], check=True)
-subprocess.run(["node", "--check", str(target_watch_script_path)], check=True)
-subprocess.run(["node", "--check", str(lolban_script_path)], check=True)
-subprocess.run(["node", "--check", str(parser_path)], check=True)
+parser = argparse.ArgumentParser(description="Validate generated WebUI assets.")
+parser.add_argument("--allow-missing-node", action="store_true",
+                    help="Offline deployment only: allow missing Node after CI verification.")
+args = parser.parse_args()
+check_javascript(
+    [Path("ui_control.generated.js"), operations_script_path,
+     configuration_script_path, target_watch_script_path, lolban_script_path,
+     parser_path, ASSET_DIRECTORY / "release-update.js"],
+    allow_missing_node=args.allow_missing_node,
+)
 print(
     "wrote "
     f"{len(console_script)} new-console JavaScript characters, validated "

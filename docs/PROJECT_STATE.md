@@ -1,14 +1,13 @@
 # Project state
 
-## 2026-11-30 — SO1 pure HTTP candidate: safety review in progress
+## 2026-12-01 — V3 offline preflight hotfix
 
-- Existing feature branch `feat/so1-pure-http-transport`, initial implementation `bc64edf`, is a development candidate, not an accepted release. The reported production baseline remains detached `9b8a3d1` with Playwright; no production deployment or restart is part of this review.
-- Synced the candidate with canonical master `7113bf0` without rewriting history. The five intervening commits affect only `.gitignore` and two project documents.
-- Candidate security work: mandatory TLS verification, no credential-bearing redirects, exclusion of HTTP session files from Git, and inclusion of the new runtime module in the release manifest with drift regression coverage.
-- Candidate now uses separate worker-owned Sessions, atomic credential snapshots and a read-only bounded readiness probe. Automatic cross-account retries on errors are disabled pending verified error/authorization contracts. Startup and the existing admin session action now use the selected transport's own bounded session initialization; health remains read-only. Remaining gates: cold-start lifecycle verification in the actual target environment, V3 candidate verification, configuration parity, CI, and confirmation of upstream authorization, quota and player privacy constraints. Do not enable or release the candidate before these gates are resolved.
-- CI evidence for `2a83aec`: Linux and Windows unit tests and Ruff succeeded; Parser Center CI and the legacy package workflow succeeded. Tests and V3 failed the strict dependency audit (42 known Pillow 12.3.0 advisories, fixed version 13.0.0). The candidate pins Pillow 13.0.0, whose published Windows x64 wheels cover the V3-supported Python 3.11–3.14 range. The rerun at `ae55f93` passed all four workflows (46452655810, 46452655556, 46452655752, 46452655574). This validates the candidate build and automated checks, not a live production switch. The new transport diagnostics distinguish configured mode from observed runtime mode and keep credential values out of the response; PR #117 remains draft pending live authorization and validation.
+- PR #117 merged at `19a23a6cab2531caef002b6fa4e1b86aadb11424`; V3 release `lolapi-19a23a6cab25` published by run 46456573267. Playwright remains the default; the owner performs actual production acceptance via WebUI. HTTP live performance, authorization and privacy constraints remain separate acceptance items.
+- Owner's deployment transcript (2026-12-01 00:19–00:20 local) confirms the release bundle and Python 3.14 offline dependencies were accepted and all 565 local unit tests passed. Preflight failed before stopping production because `tests/check_ui_assets.py` called Node under SYSTEM and got WinError 2. Production was not stopped or changed.
+- Hotfix branch `fix/v3-local-node-preflight-20261201`: keep strict CI JavaScript checks; pass explicit `--allow-missing-node` only from verified offline V3 deployment. Asset existence and content checks still run, and syntax failures remain fatal when Node exists. Candidate-directory read/traverse ACL is additive and scoped to built-in Administrators; no broad ACL changes. Actual target ACL behavior remains for owner acceptance.
+- Master Tests run 46456573153 separately failed Linux manual login authorization test (429 vs 200). A zero timestamp represented “never started”, incorrectly causing cooldown for a monotonic clock below 30 seconds. Replace sentinel with None and regress first request plus immediate second request; retain 30-second limit. Rerun CI before merging the hotfix.
 
-更新时间：2026-11-30 +08:00
+更新时间：2026-12-01 +08:00
 
 ## 2026-11-30 — 云端分支全量核验，生产线推送到 `master` 之前的基线
 

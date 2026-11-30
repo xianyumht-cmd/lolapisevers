@@ -141,3 +141,7 @@ Adopt Ruff as a required Python CI gate, but start with correctness-oriented rul
 - CI installs a pinned Ruff version and runs the correctness baseline on pull requests targeting `master` and on `master` pushes.
 - New rule families require their own review of false positives and repository impact before becoming blocking.
 - Formatting changes are not mixed into behavior/safety fixes unless a task explicitly owns that migration.
+
+## 2026-12-01 — Strict CI versus optional offline Node recheck
+
+Node remains mandatory in CI for all WebUI JavaScript syntax validation. The verified V3 offline candidate preflight may explicitly tolerate an absent Node executable; it still performs required asset checks and must fail on syntax errors when Node is available. This preserves the existing offline deployment contract without adding a machine-wide Node dependency. Candidate diagnostics are accessible to elevated built-in Administrators via a narrowly scoped additive ACL, not by relaxing service or production ACLs.

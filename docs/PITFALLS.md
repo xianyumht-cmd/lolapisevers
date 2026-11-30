@@ -165,3 +165,7 @@ A tracked top-level runtime module is not automatically included in the runtime 
 ## 2026-11-30 — A passing unit suite does not imply a releasable dependency set
 
 PR #117's initial candidate passed the unit/quality checks but both strict dependency audits failed on Pillow 12.3.0 (42 advisories). Upgrade the pinned dependency to a verified fixed version, inspect removed APIs and platform wheel availability, and rerun the full test and V3 package workflows. Never treat a dependency audit failure as a reason to skip the release gate. Evidence: Actions runs 46449184884 and 46449185025.
+
+## 2026-12-01 — CI tools are not target-machine runtime prerequisites
+
+V3 Release `lolapi-19a23a6cab25` passed package CI but local SYSTEM preflight stopped at Python's unconditional Node invocation (WinError 2), despite the outer deployer allowing absent Node. Keep CI strict and make only the verified offline deployment invocation opt in to missing-Node tolerance. Never swallow actual syntax failures or missing assets. Preserve the production-still-running preflight boundary. Also avoid zero as a monotonic timestamp sentinel: a fresh clock can legitimately be below the cooldown window.

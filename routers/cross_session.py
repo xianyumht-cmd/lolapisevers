@@ -11,7 +11,7 @@ from services.main_control_security import require_control_access
 router = APIRouter()
 logger = logging.getLogger("LOLDataSystem")
 _cooldown_lock = threading.Lock()
-_last_started_at = 0.0
+_last_started_at: float | None = None
 _COOLDOWN_SECONDS = 30.0
 
 
@@ -34,7 +34,8 @@ async def cross_session_init(
         return JSONResponse(status_code=503, content={"error": "so1客户端不可用"})
     now = time.monotonic()
     with _cooldown_lock:
-        remaining = _COOLDOWN_SECONDS - (now - _last_started_at)
+        remaining = (0.0 if _last_started_at is None else
+                     _COOLDOWN_SECONDS - (now - _last_started_at))
         if remaining > 0:
             return JSONResponse(
                 status_code=429,
