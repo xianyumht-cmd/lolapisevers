@@ -144,7 +144,28 @@ class So1PureClient(So1Client):
 
     # ---------- 浏览器接口空实现（调用方可能仍会调） ----------
     async def init_browser(self):
-        return None
+        # Called by application startup, not the health endpoint. A configured
+        # session may be restored once; rejection remains visible as not ready.
+        acc = self._accounts[0]
+        if not acc["username"] or not acc["password"]:
+            return
+        try:
+            await asyncio.wait_for(self._ensure_login(acc), timeout=10.0)
+        except Exception as exc:
+            self.logger.warning("so1 startup session unavailable: %s", type(exc).__name__)
+
+    async def bootstrap_manual_login(self, wait_seconds: int = 180) -> None:
+        # The existing administrator action must initialize the selected
+        # transport, not report success for an unrelated browser-state file.
+        acc = self._accounts[0]
+        if not acc["username"] or not acc["password"]:
+            raise So1ClientError("so1 session credentials are not configured")
+        try:
+            await asyncio.wait_for(
+                self._ensure_login(acc), timeout=min(max(1, wait_seconds), 10),
+            )
+        except Exception:
+            raise So1ClientError("so1 session initialization failed") from None
 
     async def close_browser(self):
         self._cookie_snapshots.clear()
@@ -296,7 +317,7 @@ class So1PureClient(So1Client):
                 session, "/user/login",
                 {"account": acc["username"], "password": acc["password"],
                  "rememberMe": True},
-                sign=False,
+                sign=False, timeout=min(7.0, max(1.0, self.timeout_ms / 1000)),
             )
             result = self._snapshot(session)
             if not result:
@@ -384,9 +405,7 @@ class So1PureClient(So1Client):
         server_id = (server_data or {}).get("serverId")
         puuid = (server_data or {}).get("puuid")
         if not (server_id and puuid):
-            raise So1ClientError(
-                f"so1 server_info failed[{acc['username']}]: "
-                f"{(server or {}).get('errCode') if isinstance(server, dict) else server}")
+            raise So1ClientError("so1 player lookup failed")
 
         # overview 与 match_analysis 并行
         overview_task = self._post(sess, "/league/player/overview",
@@ -410,10 +429,10 @@ class So1PureClient(So1Client):
 
         if not raw[LEGACY_BASIC_URL].get("success"):
             raise So1ClientError(
-                self._extract_response_error(raw[LEGACY_BASIC_URL]) or "so1 player lookup failed")
+                "so1 player lookup failed")
         if not raw[LEGACY_HISTORY_URL].get("success"):
             raise So1ClientError(
-                self._extract_response_error(raw[LEGACY_HISTORY_URL]) or "so1 match history lookup failed")
+                "so1 match history lookup failed")
         return raw
 
     async def query_summoner(self, summoner_name: str,

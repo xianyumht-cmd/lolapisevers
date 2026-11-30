@@ -7,11 +7,6 @@ from cache import TTLCache
 from db import Database
 from so1_client import So1Client
 
-try:
-    from so1_pure_client import So1PureClient
-except Exception:  # 纯 HTTP 客户端不可用时自动降级
-    So1PureClient = None  # type: ignore
-
 from core.config import AppConfig, load_config
 from services.contact_risk_retry_queue import get_contact_risk_retry_queue
 from services.contact_risk_store import ContactRiskStore
@@ -58,12 +53,12 @@ class AppContext:
             transport = (os.getenv("SO1_TRANSPORT") or "playwright").strip().lower()
             client_cls = So1Client
             if transport == "pure":
-                if So1PureClient is not None:
-                    client_cls = So1PureClient
-                    self.logger.info("so1 transport = pure (HTTP, no browser)")
-                else:
-                    self.logger.warning(
-                        "SO1_TRANSPORT=pure but So1PureClient unavailable, falling back")
+                # An explicitly selected transport must not silently fall
+                # back when its import fails. The default browser path remains
+                # independent of this optional module.
+                from so1_pure_client import So1PureClient
+                client_cls = So1PureClient
+                self.logger.info("so1 transport = pure (HTTP, no browser)")
             else:
                 self.logger.info("so1 transport = playwright (browser)")
             self.so1_client = client_cls(
