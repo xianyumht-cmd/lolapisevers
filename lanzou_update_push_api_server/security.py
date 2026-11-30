@@ -8,6 +8,10 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 
 
+# Page shells must stay public: a plain browser navigation cannot attach the
+# x-admin-token header, so a gated page route answers with a JSON 401 instead of
+# rendering. The data endpoints behind each page (everything under /admin/) stay
+# protected by control_api_guard. Never add an /admin/ path here.
 PUBLIC_PATHS = {
     "/",
     "/ui",
@@ -22,6 +26,12 @@ PUBLIC_PATHS = {
     "/diagnostics",
     "/system",
     "/lol-patch",
+    "/image-cache",
+    "/parser-center",
+    "/parser-center/secrets",
+    "/parser-center/advanced",
+    "/parser-center/report-queue",
+    "/query-console/lolban",
     "/health",
     "/security/status",
     "/docs",
