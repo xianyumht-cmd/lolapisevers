@@ -67,6 +67,10 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             node --check lanzou_update_push_api_server/control_ui/assets/release-update.js
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            # Exercise the complete Python preflight on a simulated target with
+            # no Node on PATH; the strict checks above remain mandatory.
+            python -c "import runpy, sys; from unittest.mock import patch; sys.argv=['tests/check_ui_assets.py','--allow-missing-node']; p=patch('tests.ui_js_validation.shutil.which', return_value=None); p.start(); runpy.run_path('tests/check_ui_assets.py', run_name='__main__')"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             Pop-Location
           }

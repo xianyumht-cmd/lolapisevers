@@ -84,6 +84,7 @@ try {
     Invoke-Git -WorkingDirectory $ProjectRoot -Arguments @("bundle", "verify", $bundlePath) | Out-Null
     # Grant only elevated local administrators diagnostic read/traverse rights
     # on this new candidate directory. Preserve SYSTEM ownership and existing ACLs.
+    New-Item -ItemType Directory -Path $candidateDirectory -Force | Out-Null
     $candidateAclTool = Join-Path $env:SystemRoot "System32\icacls.exe"
     Invoke-NativeProcess -FilePath $candidateAclTool -Arguments @(
         $candidateDirectory, "/grant", "*S-1-5-32-544:(OI)(CI)RX"

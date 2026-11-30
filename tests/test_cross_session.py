@@ -26,7 +26,7 @@ class CrossSessionTests(unittest.TestCase):
         app.state.so1_client = SimpleNamespace(bootstrap_manual_login=AsyncMock())
         with patch.object(cross_session, "_last_started_at", None), \
                 patch.object(cross_session, "require_control_access"), \
-                patch.object(cross_session.time, "monotonic", return_value=5.0):
+                patch.object(cross_session, "time", SimpleNamespace(monotonic=lambda: 5.0)):
             with TestClient(app) as client:
                 self.assertEqual(client.post("/cross_session_init?wait_seconds=10").status_code, 200)
                 self.assertEqual(client.post("/cross_session_init?wait_seconds=10").status_code, 429)
