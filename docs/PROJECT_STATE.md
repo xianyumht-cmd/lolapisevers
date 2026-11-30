@@ -9,6 +9,8 @@
 - 核验结论：云端 `master` 顶点 `d226080`（2026-10-09 18:52）是 27 个分支中最新的一条；其余 26 个分支 tip 全部 ≤ 2026-10-09，且没有任何分支含 `master` 缺失的文件。`master` 即云端最新代码，本机生产线 = `master` + 3 个未推送提交（`2720b42`、`9b8a3d1`、`825381e`）。
 - 分支状态更正：旧表述“`master` 在 `f3f4776`、比这条线少 405 个 commit 且不同源”不成立。`f3f4776` 只是本地 `master` 指针（落后 `origin/master` 7 个提交）；`origin/master`（`d226080`）是 `9b8a3d1` 的直系祖先，`9b8a3d1..d226080` 为空，属于纯快进关系。
 - 本地工件：生产树有 10 个未跟踪项（部署备份、`config/dynamic-query-providers.json` 运行期目录、`diagnostics/` 诊断转储、4 个 0 字节残渣 `2.0.0`、`26.0.1`、`cryptography)`、`pip`）。本轮只在 `.gitignore` 里补了前四类，残渣文件属生产树清理，未在本次提交中删除。
+- 推送结果：任务分支 `hotfix/image-cache-page-auth-20261128` 已推送，5 个提交经 PR #116 以 merge commit `1a24d80` 合入 `master`。云端 `master` 现含 `2720b42`、`9b8a3d1`、`825381e` 与本轮两个提交（`.gitignore` 卫生、云端核验记录）。采用 merge commit 而非 squash，是为了让文档引用的 SHA 在 `master` 中保持可达。远端任务分支在合并后已删除，历史由 `master` 保留；本机开发树已切到 `master` 并与 `origin/master` 同步。
+- 生产未受影响：`D:\project2\lolapisevers` 仍停在 detached `9b8a3d1`（`build-info.json` 未重新生成），`docs/` 与 `.gitignore` 均不在 117 文件 runtime manifest 内，服务未重启、未重新部署，5001 `/health` 仍报告 `commit_sha=9b8a3d1`、`dirty=false`。
 
 ## 2026-11-28 — 控制面页面壳鉴权白名单补齐（/image-cache 等 6 个页面）
 
