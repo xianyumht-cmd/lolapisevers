@@ -161,3 +161,7 @@ ruff check . --output-format=github
 Ruff policy lives in `pyproject.toml`. Phase 1 intentionally enables correctness-oriented rules only (`E9`, `F63`, `F7`, `F82`) so this gate catches real Python mistakes without mixing in a repository-wide formatting rewrite.
 
 When updating Ruff, change the pinned version in `.github/workflows/tests.yml`, run that exact version locally with `ruff check . --output-format=github`, run the normal unit-test/compile verification for the affected change, and update this runbook if the command, selected rules, or verification procedure changes. Do not silently widen lint rules in an unrelated feature PR.
+
+## SO1 HTTP candidate (not yet accepted)
+
+Keep production on its existing Playwright configuration until the candidate passes an authorized staging and V3 verification. The candidate's readiness probe performs one bounded read-only session check and cannot establish a login. A missing or rejected session is not ready. Cookie files use account hashes rather than names; legacy snapshots are not implicitly imported. Restrict the service working directory to the service identity and administrators; never include session snapshots or local credentials in release or diagnostic artifacts. Rotate exposed credentials and revoke old sessions locally. Do not disable the build-info gate to work around a failed readiness check.

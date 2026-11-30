@@ -25,12 +25,15 @@ So1PureClient —— lolso1 纯 HTTP 客户端（不启动浏览器）
 """
 
 import asyncio
+import copy
 import hashlib
 import hmac
 import json
 import os
 import secrets
 import time
+import tempfile
+from http.cookiejar import Cookie
 from typing import Any, Dict, Optional
 
 import requests
@@ -109,10 +112,11 @@ class So1PureClient(So1Client):
         self.password = self._active["password"]
 
         # 每账号一个 requests.Session（保存 cookie）
-        self._http_sessions: Dict[str, requests.Session] = {}
-        self._login_at: Dict[str, float] = {}
+        self._cookie_snapshots: Dict[str, tuple[Cookie, ...]] = {}
         self._http_locks: Dict[str, asyncio.Lock] = {}
         self._session_dir = os.path.dirname(os.path.abspath(__file__))
+        self._probe_lock = asyncio.Lock()
+        self._pure_readiness_cache: tuple[float, Dict[str, Any]] = (0.0, {})
 
         self.logger.info(
             "So1PureClient initialized, account_count=%s, max_concurrent=%s",
@@ -143,45 +147,68 @@ class So1PureClient(So1Client):
         return None
 
     async def close_browser(self):
-        for s in self._http_sessions.values():
-            try:
-                s.close()
-            except Exception:
-                pass
-        self._http_sessions.clear()
-        self.logger.info("So1PureClient closed")
+        self._cookie_snapshots.clear()
+        self._pure_readiness_cache = (0.0, {})
+
+    @staticmethod
+    def _new_session(cookies: tuple[Cookie, ...] = ()) -> requests.Session:
+        session = requests.Session()
+        session.trust_env = False
+        session.headers.update({"User-Agent": _UA})
+        for cookie in cookies:
+            session.cookies.set_cookie(copy.deepcopy(cookie))
+        return session
+
+    @staticmethod
+    def _snapshot(session: requests.Session) -> tuple[Cookie, ...]:
+        return tuple(copy.deepcopy(cookie) for cookie in session.cookies)
 
     # ---------- cookie 持久化 ----------
     def _cookie_file(self, acc: Dict[str, str]) -> str:
-        safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in acc["username"])
-        return os.path.join(self._session_dir, f".so1_http_{safe}.json")
+        key = hashlib.sha256(acc["username"].encode("utf-8")).hexdigest()
+        return os.path.join(self._session_dir, f".so1_http_{key}.json")
 
-    def _load_cookie(self, sess: requests.Session, acc: Dict[str, str]) -> bool:
-        path = self._cookie_file(acc)
-        if not os.path.exists(path):
-            return False
+    def _load_cookie(self, session: requests.Session, acc: Dict[str, str]) -> bool:
         try:
-            data = json.load(open(path, encoding="utf-8"))
-            for c in data.get("cookies", []):
-                sess.cookies.set(c.get("name"), c.get("value"),
-                                 domain=c.get("domain"), path=c.get("path", "/"))
-            return True
-        except Exception:
+            with open(self._cookie_file(acc), encoding="utf-8") as stream:
+                data = json.load(stream)
+            for item in data["cookies"]:
+                session.cookies.set(
+                    item["name"], item["value"], domain=item["domain"],
+                    path=item["path"], secure=bool(item.get("secure", True)),
+                    expires=item.get("expires"),
+                )
+            return bool(session.cookies)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            session.cookies.clear()
             return False
 
-    def _save_cookie(self, sess: requests.Session, acc: Dict[str, str]) -> None:
-        path = self._cookie_file(acc)
+    def _save_cookie(self, cookies: tuple[Cookie, ...], acc: Dict[str, str]) -> None:
+        tmp_path = None
         try:
             data = {
                 "saved_at": time.time(),
-                "cookies": [{"name": c.name, "value": c.value,
-                             "domain": c.domain, "path": c.path}
-                            for c in sess.cookies],
+                "cookies": [
+                    {"name": c.name, "value": c.value, "domain": c.domain,
+                     "path": c.path, "secure": c.secure, "expires": c.expires}
+                    for c in cookies
+                ],
             }
-            json.dump(data, open(path, "w", encoding="utf-8"),
-                      ensure_ascii=False, indent=2)
-        except Exception as exc:
-            self.logger.debug("save cookie failed: %s", exc)
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=self._session_dir,
+                prefix=".so1_http_", suffix=".tmp", delete=False,
+            ) as stream:
+                tmp_path = stream.name
+                json.dump(data, stream, ensure_ascii=False)
+            os.replace(tmp_path, self._cookie_file(acc))
+        except OSError as exc:
+            self.logger.warning("so1 cookie save failed: %s", type(exc).__name__)
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
 
     # ---------- HTTP 原语 ----------
     def _sign_headers(self, path: str, body: Dict[str, Any]) -> Dict[str, str]:
@@ -217,88 +244,130 @@ class So1PureClient(So1Client):
         payload = json.dumps(body, separators=(",", ":"), ensure_ascii=False)
         r = sess.post(SO1_API_BASE + path, data=payload.encode("utf-8"),
                       headers=headers, timeout=timeout, verify=True, allow_redirects=False)
+        if not 200 <= r.status_code < 300:
+            raise So1ClientError(f"so1 HTTP {r.status_code}")
         try:
-            return r.json()
-        except Exception:
+            data = r.json()
+        except ValueError:
             raise So1ClientError("so1 non-json response") from None
+        if not isinstance(data, dict):
+            raise So1ClientError("so1 unexpected response")
+        if data.get("errCode") != "0000":
+            raise So1ClientError("so1 upstream rejected request")
+        return data
 
-    async def _post(self, sess: requests.Session, path: str,
+    def _post_with_snapshot(
+        self, cookies: tuple[Cookie, ...], path: str,
+        body: Dict[str, Any], sign: bool,
+    ) -> Dict[str, Any]:
+        with self._new_session(cookies) as session:
+            return self._post_sync(session, path, body, sign)
+
+    async def _post(self, cookies: tuple[Cookie, ...], path: str,
                     body: Dict[str, Any], sign: bool = True) -> Dict[str, Any]:
-        return await asyncio.to_thread(self._post_sync, sess, path, body, sign)
+        return await asyncio.to_thread(self._post_with_snapshot, cookies, path, body, sign)
 
     # ---------- 登录 ----------
-    async def _ensure_login(self, acc: Dict[str, str]) -> requests.Session:
+    def _ensure_login_sync(
+        self, acc: Dict[str, str], cookies: tuple[Cookie, ...],
+    ) -> tuple[Cookie, ...]:
+        with self._new_session(cookies) as session:
+            if not cookies:
+                self._load_cookie(session, acc)
+            if session.cookies:
+                response = session.get(
+                    SO1_API_BASE + "/user/me", timeout=(3, 5),
+                    verify=True, allow_redirects=False,
+                )
+                if response.status_code == 200:
+                    try:
+                        me = response.json()
+                    except ValueError:
+                        raise So1ClientError("so1 invalid session response") from None
+                    if isinstance(me, dict) and me.get("errCode") == "0000":
+                        return self._snapshot(session)
+                    if not isinstance(me, dict) or me.get("errCode") != "ERR_UNAUTHORIZED":
+                        raise So1ClientError("so1 session rejected")
+                elif response.status_code != 401:
+                    raise So1ClientError(f"so1 session HTTP {response.status_code}")
+                session.cookies.clear()
+
+            self._post_sync(
+                session, "/user/login",
+                {"account": acc["username"], "password": acc["password"],
+                 "rememberMe": True},
+                sign=False,
+            )
+            result = self._snapshot(session)
+            if not result:
+                raise So1ClientError("so1 login did not establish a session")
+            return result
+
+    async def _ensure_login(self, acc: Dict[str, str]) -> tuple[Cookie, ...]:
         name = acc["username"]
         lock = self._http_locks.setdefault(name, asyncio.Lock())
         async with lock:
-            sess = self._http_sessions.get(name)
-            if sess is None:
-                sess = requests.Session()
-                sess.trust_env = False
-                sess.headers.update({"User-Agent": _UA})
-                self._http_sessions[name] = sess
-                if self._load_cookie(sess, acc):
-                    self.logger.debug("so1[%s] loaded cached cookie", name)
-
-            # 先验证现有 cookie
-            try:
-                r = await asyncio.to_thread(
-                    sess.get, SO1_API_BASE + "/user/me", timeout=15, verify=True, allow_redirects=False)
-                me = r.json()
-                if isinstance(me, dict) and me.get("errCode") == "0000":
-                    return sess
-            except Exception as exc:
-                self.logger.debug("so1[%s] cookie check failed: %s", name, exc)
-
-            # 重新登录
-            j = await self._post(sess, "/user/login",
-                                 {"account": acc["username"],
-                                  "password": acc["password"],
-                                  "rememberMe": True}, sign=False)
-            if not (isinstance(j, dict) and j.get("errCode") == "0000"):
-                msg = j.get("message") if isinstance(j, dict) else str(j)[:120]
-                raise So1ClientError(f"so1 login failed[{name}]: {msg}")
-            self._login_at[name] = time.time()
-            self._save_cookie(sess, acc)
-            self.logger.info("so1[%s] login succeeded", name)
-            return sess
+            previous = self._cookie_snapshots.get(name, ())
+            cookies = await asyncio.to_thread(self._ensure_login_sync, acc, previous)
+            self._cookie_snapshots[name] = cookies
+            if not previous or cookies != previous:
+                self._save_cookie(cookies, acc)
+            self._pure_readiness_cache = (0.0, {})
+            return cookies
 
     # ---------- 健康检查（供 /readyz 使用） ----------
+    def _probe_sync(
+        self, acc: Dict[str, str], cookies: tuple[Cookie, ...],
+    ) -> Dict[str, Any]:
+        with self._new_session(cookies) as session:
+            if not cookies:
+                self._load_cookie(session, acc)
+            has_cookie = bool(session.cookies)
+            response = session.get(
+                SO1_API_BASE + "/user/me", timeout=(2, 2),
+                verify=True, allow_redirects=False,
+            )
+            status = response.status_code
+            if status in (401, 403, 429):
+                reason = {401: "session_expired" if has_cookie else "session_missing",
+                          403: "access_rejected", 429: "upstream_rate_limited"}[status]
+                return {"browser_up": True, "session_authenticated": False, "reason": reason}
+            if status != 200:
+                return {"browser_up": False, "session_authenticated": False,
+                        "reason": "upstream_unavailable"}
+            try:
+                data = response.json()
+            except ValueError:
+                return {"browser_up": False, "session_authenticated": False,
+                        "reason": "invalid_probe_response"}
+            if not isinstance(data, dict) or not isinstance(data.get("errCode"), str):
+                return {"browser_up": False, "session_authenticated": False,
+                        "reason": "invalid_probe_response"}
+            authenticated = data["errCode"] == "0000"
+            return {"browser_up": True, "session_authenticated": authenticated,
+                    "reason": "authenticated" if authenticated else
+                    ("session_rejected" if has_cookie else "session_missing")}
+
     async def check_readiness(self, ttl_seconds: float = 30.0) -> Dict[str, Any]:
-        """
-        契约与 So1Client.check_readiness 一致：
-            {"browser_up": bool, "session_authenticated": bool, "reason": str}
-        纯 HTTP 模式没有浏览器，browser_up 恒为 True（表示传输层可用），
-        真实可用性由 session_authenticated 体现。
-        """
-        cached_at, cached_ok, cached_reason = self._readiness_cache
-        if cached_at and time.monotonic() - cached_at <= max(1.0, float(ttl_seconds)):
-            return {
-                "browser_up": True,
-                "session_authenticated": cached_ok,
-                "reason": cached_reason,
-            }
-
-        acc = self._active
-        authenticated = False
-        reason = "unknown"
-        try:
-            sess = await self._ensure_login(acc)
-            r = await asyncio.to_thread(
-                sess.get, SO1_API_BASE + "/user/me", timeout=15, verify=True, allow_redirects=False)
-            me = r.json()
-            authenticated = isinstance(me, dict) and me.get("errCode") == "0000"
-            reason = "authenticated" if authenticated else "session_expired_or_challenge"
-        except Exception as exc:
-            authenticated = False
-            reason = type(exc).__name__
-
-        self._readiness_cache = (time.monotonic(), authenticated, reason)
-        return {
-            "browser_up": True,
-            "session_authenticated": authenticated,
-            "reason": reason,
-        }
+        """Read-only probe: never perform login or account failover from health."""
+        async with self._probe_lock:
+            cached_at, cached = self._pure_readiness_cache
+            if cached and time.monotonic() - cached_at <= max(1.0, float(ttl_seconds)):
+                return dict(cached)
+            acc = self._accounts[0]
+            try:
+                result = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        self._probe_sync, acc, self._cookie_snapshots.get(acc["username"], ()),
+                    ),
+                    timeout=5.0,
+                )
+            except Exception as exc:
+                result = {"browser_up": False, "session_authenticated": False,
+                          "reason": "probe_timeout" if isinstance(exc, TimeoutError)
+                          else type(exc).__name__}
+            self._pure_readiness_cache = (time.monotonic(), dict(result))
+            return result
 
     # ---------- 查询 ----------
     async def _query_with_account(self, acc: Dict[str, str],
@@ -328,10 +397,9 @@ class So1PureClient(So1Client):
         overview, match_analysis = await asyncio.gather(
             overview_task, match_task, return_exceptions=True)
 
-        if isinstance(overview, Exception):
-            overview = {"errCode": "ERR_OVERVIEW", "message": str(overview)[:120]}
-        if isinstance(match_analysis, Exception):
-            match_analysis = {"errCode": "ERR_MATCH", "message": str(match_analysis)[:120]}
+        for result in (overview, match_analysis):
+            if isinstance(result, BaseException):
+                raise result
 
         responses = {
             "server_info": self._unwrap_new_response(server),
@@ -351,33 +419,19 @@ class So1PureClient(So1Client):
     async def query_summoner(self, summoner_name: str,
                              region_name: Optional[str] = None) -> Dict[str, Any]:
         """与 So1Client.query_summoner 签名一致；内部走纯 HTTP + 账号轮换。"""
+        # A refusal, quota error, or ambiguous upstream failure is not a
+        # signal to repeat the same request with a different account.
         async with self._query_semaphore:
-            attempts = max(len(self._accounts), 1)
-            tried: list[str] = []
-            last_error = ""
-            for _ in range(attempts):
-                acc = self._next_account()
-                if acc["username"] in tried:
-                    continue
-                tried.append(acc["username"])
-                self._activate_account(acc)
-                t0 = time.time()
-                try:
-                    raw = await self._query_with_account(acc, summoner_name)
-                    dt = (time.time() - t0) * 1000
-                    self.logger.info("so1[%s] query ok in %.0fms: %s",
-                                     acc["username"], dt, summoner_name)
-                    return raw
-                except So1ClientError as exc:
-                    last_error = f"{acc['username']}: {exc}"
-                    self.logger.warning("so1[%s] query failed: %s", acc["username"], exc)
-                    # 登录态可能失效，清掉缓存下次重登
-                    self._http_sessions.pop(acc["username"], None)
-                    continue
-                except Exception as exc:
-                    last_error = f"{acc['username']}: {type(exc).__name__}: {exc}"
-                    self.logger.exception("so1[%s] query exception", acc["username"])
-                    self._http_sessions.pop(acc["username"], None)
-                    continue
-            raise So1ClientError(
-                f"so1 query failed on all {len(tried)} account(s): {last_error}")
+            acc = self._next_account()
+            started = time.monotonic()
+            try:
+                result = await self._query_with_account(acc, summoner_name)
+            except So1ClientError:
+                self.logger.warning("so1 query rejected")
+                raise
+            except Exception as exc:
+                self.logger.warning("so1 query failed: %s", type(exc).__name__)
+                raise So1ClientError("so1 query failed") from None
+            self.logger.info("so1 query completed in %.0fms",
+                             (time.monotonic() - started) * 1000)
+            return result

@@ -5,7 +5,7 @@
 - Existing feature branch `feat/so1-pure-http-transport`, initial implementation `bc64edf`, is a development candidate, not an accepted release. The reported production baseline remains detached `9b8a3d1` with Playwright; no production deployment or restart is part of this review.
 - Synced the candidate with canonical master `7113bf0` without rewriting history. The five intervening commits affect only `.gitignore` and two project documents.
 - Candidate security work: mandatory TLS verification, no credential-bearing redirects, exclusion of HTTP session files from Git, and inclusion of the new runtime module in the release manifest with drift regression coverage.
-- Remaining gates: independent session lifecycle, bounded truthful readiness (including cold start), V3 candidate verification, configuration parity, CI, and confirmation of upstream authorization, quota and player privacy constraints. Do not enable or release the candidate before these gates are resolved.
+- Candidate now uses separate worker-owned Sessions, atomic credential snapshots and a read-only bounded readiness probe. Automatic cross-account retries on errors are disabled pending verified error/authorization contracts. Remaining gates: cold-start authentication lifecycle, V3 candidate verification, configuration parity, CI, and confirmation of upstream authorization, quota and player privacy constraints. Do not enable or release the candidate before these gates are resolved.
 
 更新时间：2026-11-30 +08:00
 
