@@ -15,6 +15,8 @@ data/upstream_snapshots/
 
 .so1_state.json
 .so1_token.txt
+.so1_http_*.json
+.so1_http_*.tmp
 .env
 *.log
 ops/*.bak.*
@@ -38,3 +40,9 @@ lanzou_update_push_api_server/*.bad.*
 /ui_parser_center.generated.js
 data/target-file-watch-state.json
 config/target-file-watch.json
+
+# Local deployment / runtime artifacts that must never be committed
+build-info.json.bak.*
+/config/interface-parser-center.json.bak.*
+/config/dynamic-query-providers.json
+/diagnostics/

@@ -31,6 +31,7 @@ function Get-RuntimeSourcePaths {
         "db.py",
         "requirements.txt",
         "so1_client.py",
+        "so1_pure_client.py",
         "ops/run_service.ps1",
         "scripts/RuntimeSourceManifest.ps1"
     )

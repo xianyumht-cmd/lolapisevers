@@ -34,7 +34,6 @@ import time
 from typing import Any, Dict, Optional
 
 import requests
-import urllib3
 
 from so1_client import (
     LEGACY_BASIC_URL,
@@ -42,8 +41,6 @@ from so1_client import (
     So1Client,
     So1ClientError,
 )
-
-urllib3.disable_warnings()
 
 SO1_API_BASE = "https://r1.lolso1.com"
 SO1_SIGN_KEY = "bnGke6jCHJLKvPt9N4DRhMCLCj9TVYG9"
@@ -118,8 +115,8 @@ class So1PureClient(So1Client):
         self._session_dir = os.path.dirname(os.path.abspath(__file__))
 
         self.logger.info(
-            "So1PureClient initialized, accounts=%s, max_concurrent=%s",
-            [a["username"] for a in self._accounts], self._max_concurrent_pages)
+            "So1PureClient initialized, account_count=%s, max_concurrent=%s",
+            len(self._accounts), self._max_concurrent_pages)
 
     # ---------- 账号池辅助（自包含） ----------
     def _activate_account(self, acc: Dict[str, str]) -> None:
@@ -219,11 +216,11 @@ class So1PureClient(So1Client):
         }
         payload = json.dumps(body, separators=(",", ":"), ensure_ascii=False)
         r = sess.post(SO1_API_BASE + path, data=payload.encode("utf-8"),
-                      headers=headers, timeout=timeout, verify=False)
+                      headers=headers, timeout=timeout, verify=True, allow_redirects=False)
         try:
             return r.json()
         except Exception:
-            raise So1ClientError(f"so1 non-json response: {r.text[:160]}")
+            raise So1ClientError("so1 non-json response") from None
 
     async def _post(self, sess: requests.Session, path: str,
                     body: Dict[str, Any], sign: bool = True) -> Dict[str, Any]:
@@ -246,7 +243,7 @@ class So1PureClient(So1Client):
             # 先验证现有 cookie
             try:
                 r = await asyncio.to_thread(
-                    sess.get, SO1_API_BASE + "/user/me", timeout=15, verify=False)
+                    sess.get, SO1_API_BASE + "/user/me", timeout=15, verify=True, allow_redirects=False)
                 me = r.json()
                 if isinstance(me, dict) and me.get("errCode") == "0000":
                     return sess
@@ -288,7 +285,7 @@ class So1PureClient(So1Client):
         try:
             sess = await self._ensure_login(acc)
             r = await asyncio.to_thread(
-                sess.get, SO1_API_BASE + "/user/me", timeout=15, verify=False)
+                sess.get, SO1_API_BASE + "/user/me", timeout=15, verify=True, allow_redirects=False)
             me = r.json()
             authenticated = isinstance(me, dict) and me.get("errCode") == "0000"
             reason = "authenticated" if authenticated else "session_expired_or_challenge"
