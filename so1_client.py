@@ -18,6 +18,8 @@ LEGACY_HISTORY_URL = "https://ww1.lolso1.com/game-lol/customize-normal-match-his
 
 
 class So1Client:
+    transport = "playwright"
+
     def __init__(self, username: str, password: str, headless: bool = True, timeout_ms: int = 15000) -> None:
         self.username = username
         self.password = password

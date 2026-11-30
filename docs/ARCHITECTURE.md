@@ -50,3 +50,7 @@ After verification, the deployment boundary moves outside the NSSM service proce
 7. After 6178 returns, status reconciliation uses the real deployment PID plus current build commit to classify `deploying`, `complete`, or `failed`.
 
 The task action contains no GitHub credential. GitHub Release Token use ends at the authenticated GitHub API/download boundary; the scheduler receives only local verified staging paths.
+
+## SO1 HTTP candidate safety boundary (unreleased)
+
+Separate worker-owned HTTP Sessions from private account cookie snapshots. Authentication refresh may serialize state updates, but the query body does not hold an account-wide lock. Readiness checks transport and authentication separately, without login or account rotation. Session initialization belongs to startup or the explicit existing admin action, not the readiness route. Preserve the existing V3 field names and readiness assertions; transport reachability alone is not authenticated readiness.

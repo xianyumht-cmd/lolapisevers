@@ -1,5 +1,13 @@
 # Project state
 
+## 2026-11-30 — SO1 pure HTTP candidate: safety review in progress
+
+- Existing feature branch `feat/so1-pure-http-transport`, initial implementation `bc64edf`, is a development candidate, not an accepted release. The reported production baseline remains detached `9b8a3d1` with Playwright; no production deployment or restart is part of this review.
+- Synced the candidate with canonical master `7113bf0` without rewriting history. The five intervening commits affect only `.gitignore` and two project documents.
+- Candidate security work: mandatory TLS verification, no credential-bearing redirects, exclusion of HTTP session files from Git, and inclusion of the new runtime module in the release manifest with drift regression coverage.
+- Candidate now uses separate worker-owned Sessions, atomic credential snapshots and a read-only bounded readiness probe. Automatic cross-account retries on errors are disabled pending verified error/authorization contracts. Startup and the existing admin session action now use the selected transport's own bounded session initialization; health remains read-only. Remaining gates: cold-start lifecycle verification in the actual target environment, V3 candidate verification, configuration parity, CI, and confirmation of upstream authorization, quota and player privacy constraints. Do not enable or release the candidate before these gates are resolved.
+- CI evidence for `2a83aec`: Linux and Windows unit tests and Ruff succeeded; Parser Center CI and the legacy package workflow succeeded. Tests and V3 failed the strict dependency audit (42 known Pillow 12.3.0 advisories, fixed version 13.0.0). The candidate pins Pillow 13.0.0, whose published Windows x64 wheels cover the V3-supported Python 3.11–3.14 range. The rerun at `ae55f93` passed all four workflows (46452655810, 46452655556, 46452655752, 46452655574). This validates the candidate build and automated checks, not a live production switch. The new transport diagnostics distinguish configured mode from observed runtime mode and keep credential values out of the response; PR #117 remains draft pending live authorization and validation.
+
 更新时间：2026-11-30 +08:00
 
 ## 2026-11-30 — 云端分支全量核验，生产线推送到 `master` 之前的基线

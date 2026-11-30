@@ -43,6 +43,7 @@ class RuntimeSourceManifestTests(unittest.TestCase):
         (root / "cache.py").write_text("VALUE = 1\n", encoding="utf-8")
         (root / "db.py").write_text("VALUE = 1\n", encoding="utf-8")
         (root / "so1_client.py").write_text("VALUE = 1\n", encoding="utf-8")
+        (root / "so1_pure_client.py").write_text("VALUE = 1\n", encoding="utf-8")
         (root / "requirements.txt").write_text("example==1.0\n", encoding="utf-8")
         (root / "README.md").write_text("release docs\n", encoding="utf-8")
         shutil.copy2(
@@ -86,6 +87,7 @@ class RuntimeSourceManifestTests(unittest.TestCase):
             self.assertEqual(payload["config_schema_version"], "5")
             paths = {entry["path"] for entry in payload["source_manifest"]["files"]}
             self.assertIn("app.py", paths)
+            self.assertIn("so1_pure_client.py", paths)
             self.assertIn("ops/run_service.ps1", paths)
             self.assertNotIn("README.md", paths)
             self.assertRegex(
@@ -102,6 +104,12 @@ class RuntimeSourceManifestTests(unittest.TestCase):
                 "-ExpectedManifest $b.source_manifest | Out-Null"
             )
             self._run(root, validation)
+
+            (root / "so1_pure_client.py").write_text("VALUE = 2\n", encoding="utf-8")
+            failed = self._run(root, validation, expect_ok=False)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("Runtime source manifest mismatch: so1_pure_client.py", failed.stderr)
+            (root / "so1_pure_client.py").write_text("VALUE = 1\n", encoding="utf-8")
 
             (root / "app.py").write_text("print('drift')\n", encoding="utf-8")
             failed = self._run(root, validation, expect_ok=False)

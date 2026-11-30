@@ -44,12 +44,27 @@ class AppContext:
             ttl_seconds=max(config.aram_augment_cache_seconds, 3600),
             max_size=512,
         )
-        self.so1_client = so1_client or So1Client(
-            username=config.so1_username,
-            password=config.so1_password,
-            headless=config.so1_headless,
-            timeout_ms=config.so1_timeout_ms,
-        )
+        if so1_client is not None:
+            self.so1_client = so1_client
+        else:
+            # Use the validated configuration snapshot for the application.
+            transport = config.so1_transport
+            client_cls = So1Client
+            if transport == "pure":
+                # An explicitly selected transport must not silently fall
+                # back when its import fails. The default browser path remains
+                # independent of this optional module.
+                from so1_pure_client import So1PureClient
+                client_cls = So1PureClient
+                self.logger.info("so1 transport = pure (HTTP, no browser)")
+            else:
+                self.logger.info("so1 transport = playwright (browser)")
+            self.so1_client = client_cls(
+                username=config.so1_username,
+                password=config.so1_password,
+                headless=config.so1_headless,
+                timeout_ms=config.so1_timeout_ms,
+            )
 
     def aram_image_lock(self, key: str) -> threading.Lock:
         return self._aram_image_locks[hash(key) % len(self._aram_image_locks)]

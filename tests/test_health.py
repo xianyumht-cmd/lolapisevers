@@ -55,6 +55,7 @@ class FakeContext:
 
         self.so1_client = SimpleNamespace(
             _browser=FakeBrowser(browser_up),
+            transport="playwright",
             _max_concurrent_pages=2,
             check_readiness=check_readiness,
         )
@@ -96,6 +97,7 @@ class HealthTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(payload["ready"])
         self.assertEqual(payload["mysql"], "up")
         self.assertEqual(payload["so1_browser"], "up")
+        self.assertEqual(payload["so1_transport"], "playwright")
         self.assertEqual(
             payload["dependencies"]["mysql"]["check"],
             "select_1",
@@ -147,6 +149,23 @@ class HealthTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(payload["ready"])
         self.assertEqual(payload["so1_browser"], "up")
         self.assertEqual(payload["so1_session"], "down")
+
+    async def test_transport_metadata_cannot_override_readiness(self):
+        request = make_request(mysql_up=True, browser_up=False)
+        request.app.state.so1_client.transport = "pure"
+        payload = await health(request)
+        self.assertEqual(payload["so1_transport"], "pure")
+        self.assertEqual(payload["so1_browser"], "down")
+        self.assertFalse(payload["ready"])
+
+    async def test_missing_client_reports_unavailable_transport(self):
+        request = make_request(mysql_up=True, browser_up=True)
+        request.app.state.ctx.so1_client = None
+        request.app.state.so1_client = None
+        payload = await health(request)
+        self.assertEqual(payload["so1_transport"], "unavailable")
+        self.assertEqual(payload["so1_max_concurrent_pages"], 0)
+        self.assertFalse(payload["ready"])
 
     async def test_lolban_is_optional(self):
         payload = await health(make_request(mysql_up=True, browser_up=True))

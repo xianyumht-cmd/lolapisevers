@@ -73,6 +73,7 @@ def render_main_config_page() -> str:
 </section>
 <section class="panel">
   <header class="panel-header"><div><h2>配置字段</h2><p id="mainConfigPath">正在读取配置来源</p></div><span class="badge badge-warning">保存前自动备份</span></header>
+  <div class="panel-body"><p id="so1ConfigStatus">正在读取 SO1 配置状态</p></div>
   <div class="panel-body configuration-form" id="mainConfigForm"><div class="empty-state loading-state"><span class="loading-spinner"></span>正在读取主接口配置</div></div>
 </section>
 <section class="panel">

@@ -157,3 +157,11 @@
   2. 需要比对内容而非只比 ref 时，在临时空仓库执行 `git fetch --filter=blob:none`（只取提交与目录树），不要在生产工作树里 fetch。
   3. “不同源/已分叉”的结论必须由 `git merge-base --is-ancestor` 加双向 `rev-list --count A..B` 与 `B..A` 支撑，不能由分支名或单侧提交数推断。
   4. 分支数量多时，逐条核对每个 head 的 tip 日期与“远端独有提交”数量；只查默认分支会漏掉并行任务分支。
+
+## SO1 candidate security review (2026-11-30)
+
+A tracked top-level runtime module is not automatically included in the runtime source manifest: add its path to the explicit whitelist and test manifest drift. Never disable TLS verification or globally suppress TLS warnings. Treat HTTP session snapshots as credentials and exclude them from Git and diagnostic bundles. A transport health probe must not report authentication success without evidence; V3 readiness checks remain mandatory.
+
+## 2026-11-30 — A passing unit suite does not imply a releasable dependency set
+
+PR #117's initial candidate passed the unit/quality checks but both strict dependency audits failed on Pillow 12.3.0 (42 advisories). Upgrade the pinned dependency to a verified fixed version, inspect removed APIs and platform wheel availability, and rerun the full test and V3 package workflows. Never treat a dependency audit failure as a reason to skip the release gate. Evidence: Actions runs 46449184884 and 46449185025.

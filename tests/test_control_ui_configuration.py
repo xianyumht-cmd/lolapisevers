@@ -59,6 +59,8 @@ class ControlUiConfigurationTests(unittest.TestCase):
 
     def test_configuration_script_uses_real_apis_and_custom_dialogs(self) -> None:
         script = (ASSET_DIRECTORY / "configuration.js").read_text(encoding="utf-8")
+        self.assertIn("so1ConfigStatus", render_main_config_page())
+        self.assertIn("so1_config_status", script)
         for endpoint in (
             "/admin/main-config",
             "/admin/lanzou-config",

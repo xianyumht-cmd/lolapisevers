@@ -24,6 +24,7 @@ async def _so1_dependency(so1_client: Any) -> dict[str, Any]:
             "browser_status": "down",
             "session_authenticated": False,
             "reason": "client_unavailable",
+            "transport": "unavailable",
             "max_concurrent_pages": 0,
         }
     try:
@@ -41,8 +42,12 @@ async def _so1_dependency(so1_client: Any) -> dict[str, Any]:
         reason = "probe_failed"
         error_class = type(exc).__name__
         result = {}
+    transport = getattr(so1_client, "transport", None)
+    if transport not in ("playwright", "pure"):
+        transport = "unknown"
     payload = {
         "required": True,
+        "transport": transport,
         "status": "up" if browser_up and authenticated else "down",
         "browser_status": "up" if browser_up else "down",
         "session_authenticated": authenticated,
@@ -168,6 +173,7 @@ async def _readiness_payload(request: Request) -> dict[str, Any]:
         "mysql": mysql["status"],
         "mysql_error": mysql_error,
         "so1_browser": so1["browser_status"],
+        "so1_transport": so1["transport"],
         "so1_session": "authenticated" if so1["session_authenticated"] else "down",
         "so1_max_concurrent_pages": so1["max_concurrent_pages"],
         "dependencies": dependencies,
