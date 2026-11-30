@@ -161,3 +161,7 @@
 ## SO1 candidate security review (2026-11-30)
 
 A tracked top-level runtime module is not automatically included in the runtime source manifest: add its path to the explicit whitelist and test manifest drift. Never disable TLS verification or globally suppress TLS warnings. Treat HTTP session snapshots as credentials and exclude them from Git and diagnostic bundles. A transport health probe must not report authentication success without evidence; V3 readiness checks remain mandatory.
+
+## 2026-11-30 — A passing unit suite does not imply a releasable dependency set
+
+PR #117's initial candidate passed the unit/quality checks but both strict dependency audits failed on Pillow 12.3.0 (42 advisories). Upgrade the pinned dependency to a verified fixed version, inspect removed APIs and platform wheel availability, and rerun the full test and V3 package workflows. Never treat a dependency audit failure as a reason to skip the release gate. Evidence: Actions runs 46449184884 and 46449185025.

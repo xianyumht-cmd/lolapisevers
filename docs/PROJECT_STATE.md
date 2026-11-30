@@ -6,6 +6,7 @@
 - Synced the candidate with canonical master `7113bf0` without rewriting history. The five intervening commits affect only `.gitignore` and two project documents.
 - Candidate security work: mandatory TLS verification, no credential-bearing redirects, exclusion of HTTP session files from Git, and inclusion of the new runtime module in the release manifest with drift regression coverage.
 - Candidate now uses separate worker-owned Sessions, atomic credential snapshots and a read-only bounded readiness probe. Automatic cross-account retries on errors are disabled pending verified error/authorization contracts. Startup and the existing admin session action now use the selected transport's own bounded session initialization; health remains read-only. Remaining gates: cold-start lifecycle verification in the actual target environment, V3 candidate verification, configuration parity, CI, and confirmation of upstream authorization, quota and player privacy constraints. Do not enable or release the candidate before these gates are resolved.
+- CI evidence for `2a83aec`: Linux and Windows unit tests and Ruff succeeded; Parser Center CI and the legacy package workflow succeeded. Tests and V3 failed the strict dependency audit (42 known Pillow 12.3.0 advisories, fixed version 13.0.0). The candidate pins Pillow 13.0.0, whose published Windows x64 wheels cover the V3-supported Python 3.11–3.14 range. Full CI and offline package verification must rerun; do not suppress advisories or weaken release gates.
 
 更新时间：2026-11-30 +08:00
 
