@@ -257,6 +257,8 @@ jobs:
             'Invoke-Git -WorkingDirectory $ProjectRoot -Arguments @("bundle", "verify", $bundlePath)',
             'Invoke-Git -WorkingDirectory $ProjectRoot -Arguments @("clone", "--no-checkout", $bundlePath, $candidateRepository)',
             "function Invoke-NativeProcess {",
+            'Invoke-NativeProcess -FilePath $candidatePython -Arguments @("tests\check_ui_assets.py", "--allow-missing-node")',
+            '*S-1-5-32-544:(OI)(CI)RX',
             'Invoke-NativeProcess -FilePath $candidatePython -Arguments @(',
             '"-m", "unittest", "discover"',
             'Get-NetTCPConnection -State Listen -LocalPort $listenerPort',

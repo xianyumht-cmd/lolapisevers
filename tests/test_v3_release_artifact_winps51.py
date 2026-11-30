@@ -22,6 +22,8 @@ class V3ReleaseArtifactWinPS51Tests(unittest.TestCase):
             "winps51_native_git_stderr_safe",
             "winps51_native_process_stderr_safe",
             "package_content_sha256",
+            "--allow-missing-node",
+            "*S-1-5-32-544:(OI)(CI)RX",
         ):
             self.assertIn(marker, text)
 

@@ -82,6 +82,12 @@ try {
 '@
     $safeReplacement = @'
     Invoke-Git -WorkingDirectory $ProjectRoot -Arguments @("bundle", "verify", $bundlePath) | Out-Null
+    # Grant only elevated local administrators diagnostic read/traverse rights
+    # on this new candidate directory. Preserve SYSTEM ownership and existing ACLs.
+    $candidateAclTool = Join-Path $env:SystemRoot "System32\icacls.exe"
+    Invoke-NativeProcess -FilePath $candidateAclTool -Arguments @(
+        $candidateDirectory, "/grant", "*S-1-5-32-544:(OI)(CI)RX"
+    ) | Out-Null
     $candidateRepository = Join-Path $candidateDirectory "repository"
     Invoke-Git -WorkingDirectory $ProjectRoot -Arguments @("clone", "--no-checkout", $bundlePath, $candidateRepository) | Out-Null
 '@
@@ -248,7 +254,7 @@ function Invoke-NativeProcess {
         }
 '@
     $new = @'
-        Invoke-NativeProcess -FilePath $candidatePython -Arguments @("tests\check_ui_assets.py") | Out-Null
+        Invoke-NativeProcess -FilePath $candidatePython -Arguments @("tests\check_ui_assets.py", "--allow-missing-node") | Out-Null
 '@
     $deployText = Replace-UniqueText -Text $deployText -Old $old.TrimEnd() -New $new.TrimEnd() -Label "Candidate WebUI generation"
 

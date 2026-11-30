@@ -182,7 +182,7 @@ class ConfirmedBugRepairTests(unittest.TestCase):
                 self.wait_seconds = wait_seconds
 
         app.state.so1_client = Client()
-        with patch.dict(os.environ, {"GROUPGUARD_WRITE_TOKEN": "secret"}, clear=False), patch.object(cross_session, "_last_started_at", 0.0):
+        with patch.dict(os.environ, {"GROUPGUARD_WRITE_TOKEN": "secret"}, clear=False), patch.object(cross_session, "_last_started_at", None):
             with TestClient(app) as client:
                 self.assertEqual(client.post("/cross_session_init?wait_seconds=10").status_code, 401)
                 response = client.post("/cross_session_init?wait_seconds=10", headers={"x-groupguard-token": "secret"})
