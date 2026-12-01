@@ -94,6 +94,20 @@ class ServiceQualityTests(unittest.TestCase):
             trace.update(outcome="success")
             self.assertEqual(trace.finish(status, sent, 0, 5)["outcome"], expected)
 
+    def test_telemetry_never_masks_business_result(self):
+        @q.measured("upstream", http=True)
+        def work():
+            return SimpleNamespace(ok=True, status_code=200, attempts=10**1000)
+        trace = q.Trace("battle", "a" * 40)
+        token = q._current.set(trace)
+        try:
+            self.assertTrue(work().ok)
+            q.mark_result("lolban", {"source": "live", "snapshot_age_seconds": 10**1000,
+                                     "data": {"status": "正常"}})
+            self.assertEqual(trace.event["outcome"], "success")
+        finally:
+            q._current.reset(token)
+
     def test_semaphore_cancellation_releases_waiter(self):
         async def run():
             semaphore = asyncio.Semaphore(0)

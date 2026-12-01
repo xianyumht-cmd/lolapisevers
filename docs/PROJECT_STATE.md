@@ -121,3 +121,8 @@ PR #99 已把“runtime / WebUI 配置同步”升级为仓库级强制要求：
 1. 按 Issue #98 修复 GroupGuard 查询输出 precedence，先用测试定义 canonical contract，再同步 runtime + WebUI/API；不要先强制改生产配置。
 2. #98 独立完成并验证后，再分别处理 OneBot `result=120` 和动态命令加载错误。
 3. 若后续整理 16 条分群配置，先生成只读差异报告，区分 intentional override 与历史快照，再决定是否压缩覆盖。
+
+
+## Service quality implementation (task branch)
+
+`feat/service-quality-observability` introduces passive request telemetry, bounded SQLite history and the 6178 `/service-quality` page. The GitHub branch is not proof of production installation. The V3 source manifest count changes from 118 to 119. Real latency, resource cost, upgrade/rollback and GroupGuard delivery acceptance require the corresponding deployment evidence. Legacy GroupGuard client request IDs contain group/user identifiers and are deliberately excluded from quality storage; only UUIDv4 client IDs are retained. API-generated request IDs and optional delivery timing remain available to callers.

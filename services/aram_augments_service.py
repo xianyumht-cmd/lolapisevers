@@ -5,6 +5,7 @@ import copy
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextvars import copy_context
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -342,11 +343,13 @@ def build_aram_augment_payload(
     slug_candidates = _slug_candidates(hero)
 
     augment_future = _opgg_executor.submit(
+        copy_context().run,
         _fetch_augment_rows,
         ctx,
         slug_candidates,
     )
     build_future = _opgg_executor.submit(
+        copy_context().run,
         _fetch_optional_build,
         ctx,
         slug_candidates,

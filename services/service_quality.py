@@ -69,9 +69,9 @@ def _enum(value, allowed, default="unknown"):
 def _number(value, maximum=86400 * 365 * 1000):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if not math.isfinite(value) or value < 0:
+    if value < 0 or (isinstance(value, float) and not math.isfinite(value)):
         return None
-    return min(maximum, round(value, 3))
+    return round(min(maximum, value), 3)
 
 
 def _uuid4(value):
@@ -118,6 +118,17 @@ def _error(exc):
     return "unexpected_error"
 
 
+def _observe(fn):
+    """Telemetry must never change a business result or exception."""
+    @functools.wraps(fn)
+    def wrapped(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except Exception:
+            return None
+    return wrapped
+
+
 class Trace:
     def __init__(self, feature, build):
         self.started = time.perf_counter()
@@ -148,6 +159,7 @@ class Trace:
             if not self.closed:
                 self.event.update(values)
 
+    @_observe
     def add(self, stage, duration, outcome, error="unknown", slot="", attempts=0, started=None):
         if stage not in STAGES:
             return
@@ -194,6 +206,7 @@ class Trace:
             return event
 
 
+@_observe
 def bind_request(feature, server_id, client_id=""):
     trace = _current.get()
     if trace is not None:
@@ -202,6 +215,7 @@ def bind_request(feature, server_id, client_id=""):
                      client_request_id=_uuid4(client_id))
 
 
+@_observe
 def mark_result(feature, payload):
     """Inspect only known semantic fields; never retain the original payload."""
     trace = _current.get()
@@ -257,13 +271,17 @@ def mark_result(feature, payload):
             outcome = "empty"
         elif status == "provider_unavailable":
             outcome = "failed"
-    if stale and outcome in ("success", "empty"):
+    timing = payload.get("timing")
+    optional_degraded = (feature == "aram" and isinstance(timing, Mapping)
+                         and timing.get("build_status") in ("snapshot", "unavailable"))
+    if (stale or optional_degraded) and outcome in ("success", "empty"):
         outcome = "degraded"
     trace.update(feature=feature, outcome=outcome, access_mode=mode, origin=origin,
                  freshness="stale" if stale else "fresh" if mode == "live" else "unknown",
                  age_seconds=age)
 
 
+@_observe
 def mark_delivery(kind, fallback=False):
     trace = _current.get()
     if trace is not None:
@@ -274,6 +292,7 @@ def mark_delivery(kind, fallback=False):
 
 
 
+@_observe
 def delivery_timing(data_ready, delivery_started, render_started=None, render_finished=None, rendered=None):
     """Optional historical delivery timing contract; offsets use the API clock."""
     trace = _current.get()
@@ -317,13 +336,18 @@ def delivery_timing(data_ready, delivery_started, render_started=None, render_fi
     return timing
 
 
+@_observe
 def _image_result(result):
     trace = _current.get()
     if trace is None:
         return
     headers = getattr(result, "headers", {})
-    trace.update(image_cache=_enum(headers.get("X-Image-Cache"), _IMAGE_CACHE),
-                 image_assets=_enum(headers.get("X-Image-Assets"), {"complete", "warming"}))
+    cache = _enum(headers.get("X-Image-Cache"), _IMAGE_CACHE)
+    assets = _enum(headers.get("X-Image-Assets"), {"complete", "warming"})
+    if cache != "unknown":
+        trace.update(image_cache=cache)
+    if assets != "unknown":
+        trace.update(image_assets=assets)
 
 
 @contextmanager
@@ -349,6 +373,7 @@ def span(stage, slot=""):
 def measured(stage, *, http=False, image=False):
     """Wrap sync/async stages without changing arguments, results or exceptions."""
     def decorate(fn):
+        @_observe
         def finish(trace, started, result=None, exc=None):
             if trace is None:
                 return
@@ -450,6 +475,7 @@ async def observed_slot(semaphore):
                 trace.add("queue", (time.perf_counter() - started) * 1000, "cancelled", "cancelled")
 
 
+@_observe
 def provider_attempt(index, elapsed_ms, ok, exc=None):
     trace = _current.get()
     if trace is not None:
@@ -592,8 +618,8 @@ def _process_memory():
 
 class QualityWriter:
     """One daemon per process. SQLite is owned by the writer, never request handlers."""
-    def __init__(self, path=DB_PATH, *, role="api", build="unknown", capacity=MAX_QUEUE):
-        self.path = Path(path)
+    def __init__(self, path=None, *, role="api", build="unknown", capacity=MAX_QUEUE):
+        self.path = Path(DB_PATH if path is None else path)
         self.role = _enum(role, {"api", "control"}, "api")
         self.build = _commit(build)
         self.events = queue.Queue(maxsize=capacity)
@@ -680,7 +706,7 @@ class QualityWriter:
 
     def _run(self):
         db = None
-        next_status = next_prune = 0.0
+        next_status = next_prune = next_error_log = 0.0
         previous_wall, previous_cpu = time.monotonic(), time.process_time()
         try:
             while not self.stop_event.is_set() or not self.events.empty():
@@ -727,8 +753,17 @@ class QualityWriter:
                     if db is not None:
                         db.close()
                         db = None
-                    LOG.warning("quality writer unavailable: %s", type(exc).__name__)
+                    if time.monotonic() >= next_error_log:
+                        LOG.warning("quality writer unavailable: %s", type(exc).__name__)
+                        next_error_log = time.monotonic() + 60
                     if self.stop_event.wait(1):
+                        break
+            with self.lock:
+                while not self.events.empty():
+                    try:
+                        self.events.get_nowait()
+                        self.dropped += 1
+                    except queue.Empty:
                         break
             if db is not None:
                 with db:
@@ -774,7 +809,8 @@ def _stat(rows):
             "p99": percentile(.99, 100), "overflow": bins[len(LIMITS)]}
 
 
-def read_summary(window="24h", feature="all", build="all", path=DB_PATH, now=None):
+def read_summary(window="24h", feature="all", build="all", path=None, now=None):
+    path = DB_PATH if path is None else path
     if window not in WINDOWS or feature not in FEATURES | {"all"}:
         raise ValueError("invalid quality filter")
     if build != "all" and build != "unknown" and _commit(build) == "unknown":
@@ -785,7 +821,7 @@ def read_summary(window="24h", feature="all", build="all", path=DB_PATH, now=Non
     result = {"schema_version": "service-quality-summary.v1", "state": "unavailable",
               "from": since, "to": now, "resolution_seconds": resolution,
               "requests": _stat([]), "metrics": [], "features": [], "builds": [],
-              "trend": [], "runtime": {}, "findings": [], "recent": []}
+              "trend": [], "runtime": {}, "findings": [], "recent": [], "rates": {}}
     try:
         with closing(_read_only(path)) as db:
             db.execute("BEGIN")
@@ -812,8 +848,18 @@ def read_summary(window="24h", feature="all", build="all", path=DB_PATH, now=Non
                     request_rows.append(sample)
             result["requests"] = _stat(request_rows)
             result["features"] = [{"feature": feat, **_stat(items)} for feat, items in sorted(per_feature.items())]
-            result["metrics"] = [{"metric": m, "label": label, **_stat(items)}
+            result["metrics"] = [{"metric": m, "label": label, **_stat(items), "success_rate": None}
                                  for (m, label), items in sorted(groups.items()) if m != "request"]
+            for metric, positive, eligible in (
+                ("source", {"cache"}, {"cache", "live", "fallback"}),
+                ("origin", {"snapshot"}, {"snapshot", "upstream"}),
+                ("image_cache", {"hit", "not-modified"}, {"hit", "not-modified", "miss", "warming"}),
+            ):
+                counts = {x["label"]: x["n"] for x in result["metrics"] if x["metric"] == metric}
+                total = sum(counts.get(key, 0) for key in eligible)
+                numerator = sum(counts.get(key, 0) for key in positive)
+                result["rates"][metric] = {"numerator": numerator, "denominator": total,
+                                            "rate": round(numerator / total * 100, 2) if total else None}
             for sha, *data in db.execute(
                 "SELECT build,outcome,bin,sum(n),sum(total),max(maximum) FROM quality_buckets WHERE " +
                 where + " AND metric='request' GROUP BY build,outcome,bin", args):
@@ -871,7 +917,8 @@ def read_summary(window="24h", feature="all", build="all", path=DB_PATH, now=Non
     return result
 
 
-def read_trace(request_id, path=DB_PATH):
+def read_trace(request_id, path=None):
+    path = DB_PATH if path is None else path
     identity = _uuid4(request_id)
     if not identity:
         return None
