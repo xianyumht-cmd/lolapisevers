@@ -6,6 +6,9 @@ param(
     [string]$TargetCommit,
 
     [Parameter(Mandatory = $true)]
+    [string]$TargetSourceRoot,
+
+    [Parameter(Mandatory = $true)]
     [string]$OutputRoot
 )
 
@@ -42,6 +45,16 @@ if ($TargetCommit -notmatch '^[0-9a-f]{40}$') {
     throw "TargetCommit must be a full lowercase SHA-1 commit id."
 }
 
+$TargetSourceRoot = [IO.Path]::GetFullPath($TargetSourceRoot)
+if (-not (Test-Path -LiteralPath $TargetSourceRoot -PathType Container)) {
+    throw "TargetSourceRoot does not exist."
+}
+$targetSourceHead = (& git -C $TargetSourceRoot rev-parse HEAD).Trim()
+if ($LASTEXITCODE -ne 0 -or $targetSourceHead -ne $TargetCommit) {
+    throw "TargetSourceRoot does not match TargetCommit."
+}
+$shortCommit = $TargetCommit.Substring(0, 12)
+
 $workRoot = Join-Path $env:RUNNER_TEMP ("lol-safe-deploy-v3-" + [Guid]::NewGuid().ToString("N"))
 $toolsRoot = Join-Path $workRoot "tools"
 $baseOutput = Join-Path $workRoot "base-output"
@@ -49,6 +62,38 @@ $staging = Join-Path $workRoot "staging"
 New-Item -ItemType Directory -Path $toolsRoot, $baseOutput, $staging -Force | Out-Null
 
 try {
+    $buildInfoScript = Join-Path $TargetSourceRoot "scripts\Generate-BuildInfo.ps1"
+    if (-not (Test-Path -LiteralPath $buildInfoScript -PathType Leaf)) {
+        throw "Target Generate-BuildInfo.ps1 is missing."
+    }
+    $buildInfoPath = Join-Path $workRoot "build-info.json"
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $buildInfoScript -Release "full-bug-repair-20260801-$shortCommit" -OutputPath $buildInfoPath
+    Assert-LastExitCode "Target build-info generation failed."
+
+    $buildInfo = Get-Content -LiteralPath $buildInfoPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ("$($buildInfo.commit_sha)" -ne $TargetCommit -or $buildInfo.dirty -ne $false) {
+        throw "Generated build-info does not attest the clean target commit."
+    }
+    if (
+        [int]$buildInfo.source_manifest.file_count -ne 118 -or
+        @($buildInfo.source_manifest.files).Count -ne 118 -or
+        $buildInfo.source_manifest.tracked_runtime_dirty -ne $false
+    ) {
+        throw "Generated build-info must contain 118 clean runtime source entries."
+    }
+    $serviceEntry = @(
+        $buildInfo.source_manifest.files |
+            Where-Object { "$($_.path)" -eq "services/lolban_service.py" }
+    ) | Select-Object -First 1
+    if (-not $serviceEntry) {
+        throw "Generated build-info is missing services/lolban_service.py."
+    }
+    $targetServicePath = Join-Path $TargetSourceRoot "services\lolban_service.py"
+    if ("$($serviceEntry.sha256)".ToLowerInvariant() -ne (Get-Sha256 $targetServicePath)) {
+        throw "Generated build-info has an incorrect lolban_service.py hash."
+    }
+    Write-Host "Generated target build-info: commit=$TargetCommit files=$($buildInfo.source_manifest.file_count)"
+
     Write-Host "Reconstruct deployment tools"
     $chunkRoot = Join-Path $RepositoryRoot ".deployment-package\full-bug-repair-20260801"
     $chunks = @(Get-ChildItem -LiteralPath $chunkRoot -Filter "chunk-*.txt" -File | Sort-Object Name)
@@ -106,7 +151,6 @@ try {
         throw "Expanded package root is missing."
     }
 
-    $shortCommit = $TargetCommit.Substring(0, 12)
     $packageName = "LOLDataSystem-full-bug-repair-safe-deploy-$shortCommit-py311-py314-winps51-v3"
     $packageRoot = Join-Path $staging $packageName
     Rename-Item -LiteralPath $expandedRoot.FullName -NewName $packageName
@@ -116,6 +160,11 @@ try {
     if (-not (Test-Path -LiteralPath $requirements -PathType Leaf)) {
         throw "Packaged requirements.txt is missing."
     }
+    $payloadRoot = Join-Path $packageRoot "payload"
+    if (-not (Test-Path -LiteralPath $payloadRoot -PathType Container)) {
+        throw "Packaged payload directory is missing."
+    }
+    Copy-Item -LiteralPath $buildInfoPath -Destination (Join-Path $payloadRoot "build-info.json") -Force
 
     foreach ($pythonVersion in $SupportedPythonVersions) {
         $abi = "cp" + $pythonVersion.Replace(".", "")

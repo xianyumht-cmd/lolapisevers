@@ -169,3 +169,18 @@ PR #117's initial candidate passed the unit/quality checks but both strict depen
 ## 2026-12-01 — CI tools are not target-machine runtime prerequisites
 
 V3 Release `lolapi-19a23a6cab25` passed package CI but local SYSTEM preflight stopped at Python's unconditional Node invocation (WinError 2), despite the outer deployer allowing absent Node. Keep CI strict and make only the verified offline deployment invocation opt in to missing-Node tolerance. Never swallow actual syntax failures or missing assets. Preserve the production-still-running preflight boundary. Also avoid zero as a monotonic timestamp sentinel: a fresh clock can legitimately be below the cooldown window.
+
+## 2026-12-01 — JSON Body Provider 同时生成 form 会覆盖 JSON 请求体
+
+- **现象**：封号 Provider 对 POST JSON 接口持续返回 HTTP 400，日志只有 `ProviderResponseError: 第三方接口返回错误（HTTP 400）`，Provider 永远失败；上游可能提示“QQ号码格式不正确”。
+- **根因**：`LolBanProvider.query()` 在 URL 不含 `$qq` 时无条件向非 GET 请求注入 form `qq`。当 Provider 已配置 JSON body 时，`PreparedRequest.requests_kwargs()` 同时产生 `data` 与 `json`；`requests` 在 body 编码时优先使用非空 `data`，JSON 参数被丢弃。若配置显式保留 `Content-Type: application/json`，线上表现就是 urlencoded 请求体搭配 JSON Content-Type。
+- **防止复发**：
+  1. 非 GET Provider 只有在没有 JSON body 时才允许自动注入 form `qq`；GET 仍注入 query。
+  2. JSON Provider 的单测必须检查最终 `requests_kwargs` 中存在 `json` 且不存在 `data`，并分别保护既有 POST form / GET query 行为。
+  3. 至少使用本地 HTTP stub 验证实际请求体可解析为 JSON 且 Content-Type 为 `application/json`；只检查配置对象或 `PreparedRequest.json_body` 不足以证明线上编码正确。
+
+## 2026-12-01 — V3 ZIP hashes can pass while target build-info is absent
+
+- **现象**：V3 外层 artifact、ZIP SHA-256 和部署包 manifest 均通过，但 ZIP 中没有独立的 `build-info.json`，无法在部署前检查目标 commit 与运行时源码清单。
+- **根因**：既有部署器只在生产目录完成目标 commit checkout 后调用 `Generate-BuildInfo.ps1`；V3 打包阶段没有把同一生成器的输出嵌入 ZIP。
+- **防止复发**：从不可变目标 worktree 调用仓库自带 `scripts/Generate-BuildInfo.ps1`，将输出放入 `payload/build-info.json`，并在 V3 CI 中验证完整 commit SHA、`dirty=false`、118 个文件、目标 `services/lolban_service.py` hash，以及该文件自身已纳入部署包 manifest。禁止手工拼装或改写 build-info。

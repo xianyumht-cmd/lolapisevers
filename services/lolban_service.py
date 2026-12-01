@@ -279,7 +279,13 @@ class LolBanProvider:
         if "$qq" not in url:
             if self.method.upper() == "GET" and self.qq_param not in query:
                 query[self.qq_param] = "$qq"
-            elif self.method.upper() != "GET" and self.qq_param not in form:
+            elif (
+                self.method.upper() != "GET"
+                # JSON 体 Provider 自带 qq 字段；再注入 form 会让 requests 走 urlencoded 分支、
+                # json 被丢弃，上游按「QQ号码格式不正确」拒绝，因此有 json 体时不再注入。
+                and not self.json_body
+                and self.qq_param not in form
+            ):
                 form[self.qq_param] = "$qq"
         profile = {
             "id": self.name,

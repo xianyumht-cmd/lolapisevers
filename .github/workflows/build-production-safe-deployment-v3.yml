@@ -107,6 +107,7 @@ jobs:
           .\ops\Build-FullBugRepairPackageV3.ps1 `
               -RepositoryRoot "$pwd" `
               -TargetCommit "$env:TARGET_COMMIT" `
+              -TargetSourceRoot "$pwd\candidate-v3" `
               -OutputRoot "$pwd\dist-v3"
           if ($LASTEXITCODE -ne 0) {
               exit $LASTEXITCODE
@@ -207,6 +208,46 @@ jobs:
           if ([int]$manifest.package_revision -ne 3) {
             throw "V3 embedded revision mismatch."
           }
+
+          $buildInfoPath = Join-Path $manifestFile.Directory.FullName "payload\build-info.json"
+          if (-not (Test-Path -LiteralPath $buildInfoPath -PathType Leaf)) {
+            throw "V3 payload build-info.json is missing."
+          }
+          $buildInfo = Get-Content -LiteralPath $buildInfoPath -Raw -Encoding UTF8 | ConvertFrom-Json
+          if (
+            "$($buildInfo.commit_sha)" -ne $env:TARGET_COMMIT -or
+            "$($buildInfo.commit_sha)" -notmatch '^[0-9a-f]{40}$' -or
+            $buildInfo.dirty -ne $false -or
+            $buildInfo.source_manifest.tracked_runtime_dirty -ne $false
+          ) {
+            throw "V3 payload build-info does not attest a clean 40-character target commit."
+          }
+          if (
+            [int]$buildInfo.source_manifest.file_count -ne 118 -or
+            @($buildInfo.source_manifest.files).Count -ne 118
+          ) {
+            throw "V3 payload build-info must contain exactly 118 runtime source entries."
+          }
+          $buildInfoManifestEntry = @(
+            $manifest.files |
+              Where-Object { "$($_.path)" -eq "payload/build-info.json" }
+          ) | Select-Object -First 1
+          if (-not $buildInfoManifestEntry) {
+            throw "V3 package manifest does not hash payload/build-info.json."
+          }
+          $serviceEntry = @(
+            $buildInfo.source_manifest.files |
+              Where-Object { "$($_.path)" -eq "services/lolban_service.py" }
+          ) | Select-Object -First 1
+          $targetServicePath = Join-Path $pwd "candidate-v3\services\lolban_service.py"
+          if (-not $serviceEntry -or -not (Test-Path -LiteralPath $targetServicePath -PathType Leaf)) {
+            throw "V3 build-info does not include the target lolban_service.py."
+          }
+          $targetServiceHash = (Get-FileHash -LiteralPath $targetServicePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ("$($serviceEntry.sha256)".ToLowerInvariant() -ne $targetServiceHash) {
+            throw "V3 build-info lolban_service.py hash does not match the immutable target source."
+          }
+
           foreach ($flag in @(
             "candidate_tests_before_stop",
             "automatic_rollback",
