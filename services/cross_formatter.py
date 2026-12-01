@@ -182,4 +182,5 @@ def build_cross_pretty(
         "recent_matches": recent_matches,
         "errors": errors,
         "raw_ok": basic is not None or history is not None or rank is not None,
+        "history_available": isinstance(history, list),
     }

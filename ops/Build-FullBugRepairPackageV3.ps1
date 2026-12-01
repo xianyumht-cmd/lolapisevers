@@ -103,6 +103,11 @@ try {
     if ("$($parserEntry.sha256)".ToLowerInvariant() -ne (Get-Sha256 $targetParserPath)) {
         throw "Generated build-info has an incorrect api_parser_center.py hash."
     }
+    $qualityEntry = @($buildInfo.source_manifest.files | Where-Object { "$($_.path)" -eq "services/service_quality.py" }) | Select-Object -First 1
+    $targetQualityPath = Join-Path $TargetSourceRoot "services\service_quality.py"
+    if (-not $qualityEntry -or "$($qualityEntry.sha256)".ToLowerInvariant() -ne (Get-Sha256 $targetQualityPath)) {
+        throw "Generated build-info is missing or mismatches services/service_quality.py."
+    }
     Write-Host "Generated target build-info: commit=$TargetCommit files=$($buildInfo.source_manifest.file_count)"
 
     Write-Host "Reconstruct deployment tools"

@@ -17,7 +17,7 @@ class ServiceQualityTests(unittest.TestCase):
         try:
             q.bind_request("battle", trace.event["request_id"], "qq-123456789")
             q.mark_result("battle", {"source": "cache", "cache_origin": "snapshot",
-                "raw_ok": True, "recent_matches": [], "name": "PRIVATE_PLAYER",
+                "raw_ok": True, "history_available": True, "recent_matches": [], "name": "PRIVATE_PLAYER",
                 "cookie": "PRIVATE_COOKIE", "is_stale": True})
             with q.span("parse"):
                 pass
@@ -29,6 +29,22 @@ class ServiceQualityTests(unittest.TestCase):
         self.assertEqual(event["client_request_id"], "")
         self.assertNotIn("PRIVATE", str(event))
         self.assertEqual(event["spans"][0]["stage"], "parse")
+
+    def test_missing_history_is_not_an_empty_success(self):
+        trace = q.Trace("battle", "a" * 40)
+        token = q._current.set(trace)
+        try:
+            q.mark_result("battle", {"raw_ok": True, "recent_matches": [], "source": "live"})
+            self.assertEqual(trace.event["outcome"], "unknown")
+            q.mark_result("battle", {"raw_ok": True, "history_available": True, "recent_matches": []})
+            self.assertEqual(trace.event["outcome"], "empty")
+        finally:
+            q._current.reset(token)
+
+    def test_source_family_does_not_retain_suffix(self):
+        self.assertEqual(q._source_family("opgg-aram-augments-PRIVATE"), "opgg-augments")
+        self.assertEqual(q._source_family("risk_provider_PRIVATE"), "risk-provider")
+        self.assertEqual(q._source_family("PRIVATE"), "other-upstream")
 
     def test_unknown_http_200_is_not_success(self):
         trace = q.Trace("battle", "b" * 40)

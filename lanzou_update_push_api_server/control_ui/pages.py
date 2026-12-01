@@ -160,7 +160,7 @@ def render_service_quality_page() -> str:
     <div class="table-wrap"><table><thead><tr><th>指标</th><th>样本</th><th>均值</th><th>P50</th><th>P95</th><th>P99</th><th>结果分类</th></tr></thead><tbody id="qualityMetricRows"></tbody></table></div>
   </article>
   <article class="panel">
-    <header class="panel-header"><div><h2>缓存及数据来源</h2><p>读取方式与原始数据来源分开；数据年龄未知不显示为零。</p></div></header>
+    <header class="panel-header"><div><h2>缓存及数据来源</h2><p>命中率仅以已知来源为分母；读取方式与原始来源分开，未知数据年龄不显示为零。</p></div></header>
     <div class="table-wrap"><table><thead><tr><th>分类</th><th>数量</th></tr></thead><tbody id="qualitySourceRows"></tbody></table></div>
   </article>
   <article class="panel panel-span-2">

@@ -50,6 +50,7 @@ MAX_QUEUE = 2048
 MAX_DETAIL_BYTES = 64 * 1024
 _BUILD_RE = re.compile(r"[0-9a-f]{40}\Z")
 _SLOT_RE = re.compile(r"(?:slot|provider)-[0-9]{1,3}\Z")
+_SOURCE_FAMILIES = frozenset({"opgg-augments", "opgg-build", "shard-data", "shard-mirror", "hero-catalog", "risk-provider", "other-upstream"})
 _DATA_SOURCES = {"live": "live", "opgg": "live", "cache": "cache",
                  "snapshot": "fallback", "stale": "fallback"}
 _IMAGE_CACHE = frozenset({"hit", "miss", "warming", "not-modified", "unknown"})
@@ -166,7 +167,7 @@ class Trace:
         duration = _number(duration)
         if duration is None:
             return
-        if not isinstance(slot, str) or not _SLOT_RE.fullmatch(slot):
+        if not isinstance(slot, str) or (not _SLOT_RE.fullmatch(slot) and slot not in _SOURCE_FAMILIES):
             slot = ""
         with self.lock:
             if self.closed:
@@ -249,9 +250,13 @@ def mark_result(feature, payload):
         if payload.get("raw_ok") is False:
             outcome = "failed"
         elif payload.get("raw_ok") is True and isinstance(payload.get("recent_matches"), list):
-            outcome = "degraded" if payload.get("errors") else (
-                "success" if payload["recent_matches"] else "empty")
-        elif isinstance(payload.get("basic"), dict) and isinstance(payload.get("history"), list):
+            if payload.get("recent_matches"):
+                outcome = "degraded" if payload.get("errors") else "success"
+            elif payload.get("history_available") is True:
+                outcome = "degraded" if payload.get("errors") else "empty"
+            elif payload.get("history_available") is False or payload.get("errors"):
+                outcome = "degraded"
+        elif isinstance(payload.get("history"), list):
             outcome = "degraded" if payload.get("errors") else ("success" if payload["history"] else "empty")
     elif feature == "lolban":
         data = payload.get("data")
@@ -370,6 +375,18 @@ def span(stage, slot=""):
         trace.add(stage, (time.perf_counter() - started) * 1000, outcome, error, slot, started=started)
 
 
+def _source_family(source):
+    if not isinstance(source, str):
+        return ""
+    for prefix, family in (("opgg-aram-augments-", "opgg-augments"),
+                           ("opgg-aram-build-", "opgg-build"),
+                           ("lol-shard-data-mirror-", "shard-mirror"),
+                           ("risk_provider_", "risk-provider")):
+        if source.startswith(prefix):
+            return family
+    return {"lol-shard-data": "shard-data", "lol-hero-list": "hero-catalog"}.get(source, "other-upstream")
+
+
 def measured(stage, *, http=False, image=False):
     """Wrap sync/async stages without changing arguments, results or exceptions."""
     def decorate(fn):
@@ -403,7 +420,8 @@ def measured(stage, *, http=False, image=False):
                 status = getattr(result, "status_code", 0)
                 if isinstance(status, int) and status >= 400:
                     outcome = "failed"
-            trace.add(stage, (time.perf_counter() - started) * 1000, outcome, error, attempts=attempts, started=started)
+            slot = _source_family(getattr(result, "source_id", None)) if http else ""
+            trace.add(stage, (time.perf_counter() - started) * 1000, outcome, error, slot, attempts=attempts, started=started)
         if inspect.iscoroutinefunction(fn):
             @functools.wraps(fn)
             async def async_wrapper(*args, **kwargs):

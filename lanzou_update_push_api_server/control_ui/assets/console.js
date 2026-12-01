@@ -442,7 +442,9 @@
         duration ? qualityNumber(item.p50, units) : '—', duration ? qualityNumber(item.p95, units) : '—',
         duration ? qualityNumber(item.p99, units) : '—', qualityOutcome(item.outcomes)];
     }), 7);
-    qualityRows('qualitySourceRows', metricRows.filter(item => ['source','origin','freshness','image_cache','image_assets','delivery','http','error'].includes(item.metric)).map(item => [item.metric + ' / ' + item.label, item.n]), 2);
+    const rateLabels = {source: '数据缓存命中率', origin: '快照来源占比', image_cache: '图片缓存命中率'};
+    const rateRows = Object.entries(data.rates || {}).map(([key, item]) => [rateLabels[key] || key, qualityNumber(item.rate, '%') + ' (' + item.numerator + '/' + item.denominator + ')']);
+    qualityRows('qualitySourceRows', [...rateRows, ...metricRows.filter(item => ['source','origin','freshness','image_cache','image_assets','delivery','http','error'].includes(item.metric)).map(item => [item.metric + ' / ' + item.label, item.n])], 2);
     qualityRows('qualityBuildRows', (data.builds || []).map(item => [item.build, item.n, qualityNumber(item.success_rate, '%'), qualityNumber(item.p50), qualityNumber(item.p95), qualityNumber(item.p99)]), 6);
     const versionSelect = $('qualityBuild');
     if (versionSelect.value === 'all') {
@@ -493,6 +495,8 @@
     state.loading = true;
     const button = $('refreshButton');
     button.disabled = true;
+    const filters = ['qualityWindow', 'qualityFeature', 'qualityBuild'].map(id => $(id));
+    filters.forEach(item => { item.disabled = true; });
     try {
       const params = new URLSearchParams({window: $('qualityWindow').value, feature: $('qualityFeature').value, build: $('qualityBuild').value});
       renderQuality(await api('/admin/service-quality?' + params.toString()));
@@ -505,6 +509,7 @@
       showToast('服务质量读取失败', 'error');
     } finally {
       state.loading = false; button.disabled = false;
+      filters.forEach(item => { item.disabled = false; });
     }
   }
   function bindQuality() {
