@@ -9,6 +9,7 @@ import socket
 import ssl
 import threading
 import time
+from services.service_quality import measured
 from concurrent.futures import Future
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
@@ -266,6 +267,7 @@ class UpstreamHttpClient:
             raise ValueError("upstream response exceeds byte limit")
         return text.replace("\x00", "").strip()
 
+    @measured("upstream", http=True)
     def request(
         self,
         source_id: str,

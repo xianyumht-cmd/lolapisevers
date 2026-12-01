@@ -19,6 +19,7 @@ import requests
 import urllib3
 from fastapi import HTTPException
 
+from services.service_quality import measured
 from services.provider_http_transport import ProviderHttpResponse, ProviderHttpTransport
 
 
@@ -281,6 +282,7 @@ def _validate_destination(url: str, allow_private: bool) -> tuple[Any, str]:
 _ProviderHttpResponse = ProviderHttpResponse
 
 
+@measured("provider_http", http=True)
 def _request_once(
     definition: DynamicProviderDefinition,
     url: str,
@@ -475,6 +477,7 @@ def _execute_provider(
     raise RuntimeError(last_error or "provider_unavailable")
 
 
+@measured("query_data")
 async def query_dynamic(
     ctx: Any,
     command_id: str,

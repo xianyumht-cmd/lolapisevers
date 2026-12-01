@@ -12,6 +12,7 @@ from urllib.parse import quote, urlsplit
 
 from fastapi import HTTPException
 
+from services.service_quality import measured
 from services.api_parser_center import (
     ParserCenterError,
     enabled_providers,
@@ -412,6 +413,7 @@ async def _query_legacy_provider(
 _query_provider = _query_legacy_provider
 
 
+@measured("query_data")
 async def query_contact_risk(
     ctx: Any,
     category: str,

@@ -1,10 +1,12 @@
 import asyncio
+from services.service_quality import measured
 from datetime import datetime
 from typing import Any, Dict, Optional
 
 from db import Database
 
 
+@measured("snapshot")
 async def upsert_cross_snapshot(
     db: Optional[Database],
     *,
@@ -28,6 +30,7 @@ async def upsert_cross_snapshot(
     )
 
 
+@measured("snapshot")
 async def get_cross_snapshot(db: Optional[Database], *, query_name: str, region: str) -> Optional[Dict[str, Any]]:
     if db is None:
         return None

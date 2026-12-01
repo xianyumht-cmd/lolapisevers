@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from services.service_quality import measured
 from dataclasses import dataclass
 from typing import Any, Mapping
 
@@ -42,6 +43,7 @@ class ProviderHttpTransport:
         self.max_response_bytes = max(1024, int(max_response_bytes))
         self.connect_timeout = max(0.1, float(connect_timeout))
 
+    @measured("provider_http", http=True)
     def request(
         self,
         method: str,

@@ -6,6 +6,7 @@ import uuid
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 from utils.formatters import pct
+from services.service_quality import measured
 from services.groupguard_protocol import (
     DELIVERY_PROTOCOL,
     MAX_FORWARD_NODE_TEXT_CHARS,
@@ -177,6 +178,7 @@ def forward_delivery(text: str) -> Dict[str, Any]:
     }
 
 
+@measured("delivery_prepare")
 def image_delivery(body: bytes, *, mime_type: str = "image/png", filename: str = "query.png") -> Dict[str, Any]:
     raw = bytes(body)
     if len(raw) > MAX_IMAGE_BYTES:
@@ -198,6 +200,7 @@ def image_delivery(body: bytes, *, mime_type: str = "image/png", filename: str =
     }
 
 
+@measured("delivery_prepare")
 def choose_text_delivery(text: str, capabilities: Mapping[str, bool], preferred: str) -> Optional[Dict[str, Any]]:
     if preferred == "forward":
         if capabilities.get("forward"):

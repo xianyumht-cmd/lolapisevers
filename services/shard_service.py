@@ -10,6 +10,7 @@ from typing import Any, Callable, Dict, List, Optional
 from fastapi import HTTPException
 
 from core.context import AppContext
+from services.service_quality import measured
 from services.persistent_snapshot_store import PersistentSnapshotStore, SnapshotLoadResult
 from services.upstream_http_client import UpstreamHttpClient, UpstreamResponse
 from utils.text_utils import normalize_search_text
@@ -542,6 +543,7 @@ def build_shard_payload(ctx: AppContext, query: str) -> Dict[str, Any]:
     }
 
 
+@measured("query_data")
 async def query_shard(ctx: AppContext, *, hero: str) -> Dict[str, Any]:
     cache_key = f"shard:{hero}"
     cache_hit, cache_ttl = ctx.shard_cache.get_with_remaining_ttl(cache_key)
