@@ -148,7 +148,7 @@ class Trace:
             if not self.closed:
                 self.event.update(values)
 
-    def add(self, stage, duration, outcome, error="unknown", slot="", attempts=0):
+    def add(self, stage, duration, outcome, error="unknown", slot="", attempts=0, started=None):
         if stage not in STAGES:
             return
         duration = _number(duration)
@@ -166,6 +166,7 @@ class Trace:
                 "stage": stage, "ms": duration, "outcome": _enum(outcome, OUTCOMES),
                 "error": _enum(error, _ALLOWED_ERRORS), "slot": slot,
                 "attempts": min(100, attempts) if isinstance(attempts, int) and attempts >= 0 else 0,
+                "start_offset_ms": round(max(0.0, (started - self.started) * 1000), 3) if started is not None else None,
             })
 
     def finish(self, status, sent, size, elapsed, error=None):
@@ -218,6 +219,9 @@ def mark_result(feature, payload):
         age = _number(payload.get("stale_age_seconds"), 365 * 86400)
     # Only an aware timestamp is safe to convert. Legacy naive timestamps
     # remain unknown instead of assuming the host's timezone.
+    if mode == "cache":
+        # Cached metadata may describe age at insertion, not age now.
+        age = None
     stamp = payload.get("snapshot_updated_at") or payload.get("updated_at")
     if isinstance(stamp, str) and len(stamp) <= 40:
         try:
@@ -246,10 +250,13 @@ def mark_result(feature, payload):
         if isinstance(payload.get("text"), str) and payload["text"].strip():
             outcome = "success"
     elif feature in ("scammer", "peer"):
-        # Existing risk service has its own business contract. Until the
-        # result is explicitly classified, do not count a 200 as success.
-        if isinstance(payload.get("hit"), bool):
-            outcome = "success" if payload["hit"] else "empty"
+        status = payload.get("status")
+        if status == "reported":
+            outcome = "success"
+        elif status == "no_record":
+            outcome = "empty"
+        elif status == "provider_unavailable":
+            outcome = "failed"
     if stale and outcome in ("success", "empty"):
         outcome = "degraded"
     trace.update(feature=feature, outcome=outcome, access_mode=mode, origin=origin,
@@ -262,6 +269,52 @@ def mark_delivery(kind, fallback=False):
     if trace is not None:
         trace.update(delivery=_enum(kind, {"text", "image", "forward", "svg"}),
                      delivery_fallback=bool(fallback))
+        if fallback and trace.event["outcome"] in ("success", "empty"):
+            trace.update(outcome="degraded")
+
+
+
+def delivery_timing(data_ready, delivery_started, render_started=None, render_finished=None, rendered=None):
+    """Optional historical delivery timing contract; offsets use the API clock."""
+    trace = _current.get()
+    if trace is None:
+        return None
+    now = time.perf_counter()
+    def offset(value):
+        return round(max(0.0, (value - trace.started) * 1000), 1)
+    timing = {
+        "schema_version": "query-delivery-timing.v1",
+        "query_ms": offset(data_ready),
+        "delivery_prepare_ms": round((now - delivery_started) * 1000, 1),
+        "api_total_ms": offset(now),
+        "api_stage_offsets_ms": {
+            "t7_payload_prepare_started": offset(delivery_started),
+            "t7_payload_ready": offset(now),
+        },
+    }
+    if render_started is not None and render_finished is not None:
+        timing["render_ms"] = round((render_finished - render_started) * 1000, 1)
+        timing["api_stage_offsets_ms"].update(
+            t3_render_started=offset(render_started), t4_render_finished=offset(render_finished))
+    if rendered is not None:
+        headers = rendered.headers
+        image = {"cache": _enum(headers.get("X-Image-Cache"), _IMAGE_CACHE),
+                 "assets": _enum(headers.get("X-Image-Assets"), {"complete", "warming"}),
+                 "bytes": len(rendered.body)}
+        with trace.lock:
+            spans = list(trace.event["spans"])
+        for name, key in (("asset_prepare", "asset_ms"), ("encode", "encode_ms")):
+            values = [item for item in spans if item["stage"] == name]
+            if values:
+                image[key] = round(sum(item["ms"] for item in values), 1)
+                if name == "asset_prepare" and render_started is not None:
+                    starts = [item["start_offset_ms"] for item in values if item["start_offset_ms"] is not None]
+                    ends = [item["start_offset_ms"] + item["ms"] for item in values if item["start_offset_ms"] is not None]
+                    if starts and ends:
+                        image["asset_lookup_started_offset_ms"] = round(max(0.0, min(starts) - offset(render_started)), 1)
+                        image["asset_available_offset_ms"] = round(max(0.0, max(ends) - offset(render_started)), 1)
+        timing["image"] = image
+    return timing
 
 
 def _image_result(result):
@@ -290,7 +343,7 @@ def span(stage, slot=""):
         outcome, error = "failed", _error(exc)
         raise
     finally:
-        trace.add(stage, (time.perf_counter() - started) * 1000, outcome, error, slot)
+        trace.add(stage, (time.perf_counter() - started) * 1000, outcome, error, slot, started=started)
 
 
 def measured(stage, *, http=False, image=False):
@@ -325,7 +378,7 @@ def measured(stage, *, http=False, image=False):
                 status = getattr(result, "status_code", 0)
                 if isinstance(status, int) and status >= 400:
                     outcome = "failed"
-            trace.add(stage, (time.perf_counter() - started) * 1000, outcome, error, attempts=attempts)
+            trace.add(stage, (time.perf_counter() - started) * 1000, outcome, error, attempts=attempts, started=started)
         if inspect.iscoroutinefunction(fn):
             @functools.wraps(fn)
             async def async_wrapper(*args, **kwargs):
@@ -526,7 +579,10 @@ def _process_memory():
         kernel.GetCurrentProcess.restype = wintypes.HANDLE
         info = Memory()
         info.cb = ctypes.sizeof(info)
-        if ctypes.windll.psapi.GetProcessMemoryInfo(kernel.GetCurrentProcess(), ctypes.byref(info), info.cb):
+        get_memory = ctypes.windll.psapi.GetProcessMemoryInfo
+        get_memory.argtypes = (wintypes.HANDLE, ctypes.POINTER(Memory), wintypes.DWORD)
+        get_memory.restype = wintypes.BOOL
+        if get_memory(kernel.GetCurrentProcess(), ctypes.byref(info), info.cb):
             return int(info.WorkingSetSize), int(info.PrivateUsage)
     elif Path("/proc/self/statm").exists():
         pages = Path("/proc/self/statm").read_text().split()
@@ -732,6 +788,7 @@ def read_summary(window="24h", feature="all", build="all", path=DB_PATH, now=Non
               "trend": [], "runtime": {}, "findings": []}
     try:
         with closing(_read_only(path)) as db:
+            db.execute("BEGIN")
             args = [resolution, since, now]
             where = "resolution=? AND bucket>=? AND bucket<=?"
             if feature != "all":
