@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+import asyncio
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from services import service_quality as q
+
+
+class ServiceQualityTests(unittest.TestCase):
+    def test_semantic_result_and_privacy(self):
+        trace = q.Trace("battle", "a" * 40)
+        token = q._current.set(trace)
+        try:
+            q.bind_request("battle", trace.event["request_id"], "qq-123456789")
+            q.mark_result("battle", {"source": "cache", "cache_origin": "snapshot",
+                "raw_ok": True, "recent_matches": [], "name": "PRIVATE_PLAYER",
+                "cookie": "PRIVATE_COOKIE", "is_stale": True})
+            with q.span("parse"):
+                pass
+        finally:
+            q._current.reset(token)
+        event = trace.finish(200, True, 100, 120)
+        self.assertEqual(event["outcome"], "degraded")
+        self.assertEqual(event["origin"], "snapshot")
+        self.assertEqual(event["client_request_id"], "")
+        self.assertNotIn("PRIVATE", str(event))
+        self.assertEqual(event["spans"][0]["stage"], "parse")
+
+    def test_unknown_http_200_is_not_success(self):
+        trace = q.Trace("battle", "b" * 40)
+        self.assertEqual(trace.finish(200, True, 0, 1)["outcome"], "unknown")
+
+    def test_bounded_queue_and_writer_persistence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = Path(directory) / "quality.db"
+            writer = q.QualityWriter(db, build="c" * 40, capacity=1)
+            trace = q.Trace("lolban", "c" * 40)
+            trace.update(outcome="success")
+            event = trace.finish(200, True, 64, 100)
+            writer.submit(event)
+            writer.submit(event)
+            self.assertEqual(writer.dropped, 1)
+            writer.start()
+            deadline = time.monotonic() + 3
+            while writer.written < 1 and time.monotonic() < deadline:
+                time.sleep(.02)
+            writer.stop()
+            self.assertEqual(writer.written, 1)
+            summary = q.read_summary(path=db)
+            self.assertEqual(summary["requests"]["n"], 1)
+            self.assertEqual(summary["requests"]["p50"], 100)
+            self.assertIsNone(summary["requests"]["p99"])
+            self.assertEqual(summary["state"], "incomplete")
+            self.assertEqual(q.read_trace(event["request_id"], path=db), event)
+
+    def test_no_database_read_does_not_create_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = Path(directory) / "missing.db"
+            self.assertEqual(q.read_summary(path=db)["state"], "unavailable")
+            self.assertFalse(db.exists())
+
+    def test_http_status_and_unsent_response_override_business_success(self):
+        for status, sent, expected in ((503, True, "failed"), (200, False, "failed"),
+                                       (400, True, "invalid")):
+            trace = q.Trace("battle", "unknown")
+            trace.update(outcome="success")
+            self.assertEqual(trace.finish(status, sent, 0, 5)["outcome"], expected)
+
+    def test_semaphore_cancellation_releases_waiter(self):
+        async def run():
+            semaphore = asyncio.Semaphore(0)
+            async def wait():
+                async with q.observed_slot(semaphore):
+                    self.fail("unexpected permit")
+            task = asyncio.create_task(wait())
+            await asyncio.sleep(0)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.assertEqual(q._so1["waiting"], 0)
+            self.assertEqual(q._so1["inflight"], 0)
+        asyncio.run(run())
+
+    def test_middleware_uses_route_not_query_string(self):
+        async def run():
+            events = []
+            async def app(scope, receive, send):
+                q.mark_result("lolban", {"source": "live", "data": {"status": "正常"}})
+                await send({"type": "http.response.start", "status": 200})
+                await send({"type": "http.response.body", "body": b"secret"})
+            async def send(_message):
+                pass
+            owner = SimpleNamespace(state=SimpleNamespace(
+                quality_writer=SimpleNamespace(submit=events.append),
+                build_info={"commit_sha": "d" * 40}))
+            await q.QualityMiddleware(app)({"type": "http", "method": "GET", "path": "/lolban",
+                "query_string": b"qq=123456789", "app": owner}, None, send)
+            self.assertEqual(events[0]["outcome"], "success")
+            self.assertEqual(events[0]["response_bytes"], 6)
+            self.assertNotIn("123456789", str(events))
+            self.assertNotIn("secret", str(events))
+        asyncio.run(run())
+
+
+if __name__ == "__main__":
+    unittest.main()

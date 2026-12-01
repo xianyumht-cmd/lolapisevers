@@ -223,10 +223,10 @@ jobs:
             throw "V3 payload build-info does not attest a clean 40-character target commit."
           }
           if (
-            [int]$buildInfo.source_manifest.file_count -ne 118 -or
-            @($buildInfo.source_manifest.files).Count -ne 118
+            [int]$buildInfo.source_manifest.file_count -ne 119 -or
+            @($buildInfo.source_manifest.files).Count -ne 119
           ) {
-            throw "V3 payload build-info must contain exactly 118 runtime source entries."
+            throw "V3 payload build-info must contain exactly 119 runtime source entries."
           }
           $buildInfoManifestEntry = @(
             $manifest.files |
