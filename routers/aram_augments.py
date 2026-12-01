@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse, Response
 from renderers.aram_balance_overlay import (
     build_aram_augment_image_with_balance as build_aram_augment_image_response,
 )
+from services.service_quality import mark_result, mark_delivery, measured
 from services.aram_augments_service import query_aram_augments
 from services.aram_balance_service import query_aram_balance
 from services.aram_base_balance_service import query_aram_base_balance
@@ -162,6 +163,7 @@ def _image_response(body: bytes, etag: str, max_age: int, cache_status: str) -> 
     )
 
 
+@measured("image_prepare", image=True)
 def _build_cached_image_response(ctx, payload: dict, if_none_match: str = "") -> Response:
     payload = _payload_with_balance(ctx, payload)
     cache_key, etag = _aram_image_cache_key(payload)
@@ -213,8 +215,7 @@ async def aram_augments(
         payload = dict(payload_result)
         if isinstance(balance_result, BaseException):
             logger.warning(
-                "海符榜 Mayhem 平衡查询降级 hero=%s error=%s",
-                hero,
+                "aram mayhem balance degraded: %s",
                 balance_result.__class__.__name__,
             )
             balance = _balance_unavailable(balance_result.__class__.__name__)
@@ -222,8 +223,7 @@ async def aram_augments(
             balance = balance_result
         if isinstance(base_balance_result, BaseException):
             logger.warning(
-                "海符榜基础平衡查询降级 hero=%s error=%s",
-                hero,
+                "aram base balance degraded: %s",
                 base_balance_result.__class__.__name__,
             )
             base_balance = _base_balance_unavailable(base_balance_result.__class__.__name__)
@@ -231,7 +231,9 @@ async def aram_augments(
             base_balance = base_balance_result
         payload["balance"] = _attach_base_balance(balance, base_balance)
 
+        mark_result("aram", payload)
         if output_format == "image":
+            mark_delivery("image")
             return await asyncio.to_thread(
                 _build_cached_image_response,
                 ctx,
@@ -243,5 +245,5 @@ async def aram_augments(
         status_code = getattr(exc, "status_code", 503)
         detail = getattr(exc, "detail", str(exc))
         if status_code >= 500:
-            logger.exception("海符榜查询失败 hero=%s", hero)
+            logger.warning("aram query failed: %s", type(exc).__name__)
         return JSONResponse(status_code=status_code, content={"error": detail})
