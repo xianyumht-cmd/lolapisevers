@@ -37,6 +37,8 @@ class V3ReleaseArtifactWinPS51Tests(unittest.TestCase):
             "Generated build-info does not attest the clean target commit.",
             "Generated build-info must contain 118 clean runtime source entries.",
             "services/lolban_service.py",
+            "services/api_parser_center.py",
+            'Generated build-info has an incorrect api_parser_center.py hash.',
             'Join-Path $payloadRoot "build-info.json"',
         ):
             self.assertIn(marker, builder)
@@ -49,6 +51,8 @@ class V3ReleaseArtifactWinPS51Tests(unittest.TestCase):
             "V3 payload build-info must contain exactly 118 runtime source entries.",
             "V3 payload build-info does not attest a clean 40-character target commit.",
             "V3 build-info lolban_service.py hash does not match the immutable target source.",
+            "services/api_parser_center.py",
+            "V3 build-info api_parser_center.py hash does not match the immutable target source.",
         ):
             self.assertIn(marker, text)
 
