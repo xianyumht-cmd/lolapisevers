@@ -9,7 +9,7 @@ import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 from urllib.parse import urlparse
 
@@ -102,6 +102,109 @@ def _first_text(data: Mapping[str, Any], *keys: str) -> str:
     return ""
 
 
+_CST = timezone(timedelta(hours=8))
+_TS_MIN, _TS_MAX = 946684800, 4102444800
+
+
+def _humanize_epoch(raw: str) -> str:
+    text = str(raw or "").strip()
+    if not text.isdigit():
+        return ""
+    try:
+        num = int(text)
+    except ValueError:
+        return ""
+    if len(text) == 13:
+        num //= 1000
+    if not (_TS_MIN <= num <= _TS_MAX):
+        return ""
+    try:
+        return datetime.fromtimestamp(num, _CST).strftime("%Y-%m-%d %H:%M:%S")
+    except (OverflowError, OSError, ValueError):
+        return ""
+
+
+def _humanize_duration(raw: str) -> tuple[str, int]:
+    text = str(raw or "").strip()
+    if not text.isdigit():
+        return "", 0
+    try:
+        seconds = int(text)
+    except ValueError:
+        return "", 0
+    if seconds <= 0 or seconds > 100 * 365 * 86400:
+        return "", 0
+    days, rem = divmod(seconds, 86400)
+    hours, rem = divmod(rem, 3600)
+    minutes = rem // 60
+    parts = []
+    if days:
+        parts.append(f"{days}天")
+    if hours:
+        parts.append(f"{hours}小时")
+    if minutes and not days:
+        parts.append(f"{minutes}分钟")
+    return ("".join(parts) or f"{seconds}秒"), seconds
+
+
+def _format_configured_ban_text(configured_text: str, data: Mapping[str, Any]) -> str:
+    lines = [
+        line
+        for line in configured_text.splitlines()
+        if not line.startswith(("封禁时长：", "解封时间："))
+    ]
+    ban_time_value = data.get("ban_time")
+    ban_time_raw = str(ban_time_value).strip() if ban_time_value not in (None, "") else ""
+    humanized_ban_time = _humanize_epoch(ban_time_raw)
+    time_index = next(
+        (index for index, line in enumerate(lines) if line.startswith("封禁时间：")),
+        None,
+    )
+    if ban_time_raw:
+        time_line = f"封禁时间：{humanized_ban_time or ban_time_raw}"
+        if time_index is None:
+            anchor = next(
+                (index for index, line in enumerate(lines) if line.startswith("封禁原因：")),
+                None,
+            )
+            if anchor is None:
+                anchor = next(
+                    (index for index, line in enumerate(lines) if line.startswith("账号状态：")),
+                    len(lines) - 1,
+                )
+            lines.insert(anchor + 1, time_line)
+            time_index = anchor + 1
+        else:
+            lines[time_index] = time_line
+
+    duration_text, duration_seconds = _humanize_duration(data.get("ban_duration"))
+    additions = []
+    if duration_seconds:
+        additions.append(f"封禁时长：{duration_text}")
+        if humanized_ban_time:
+            start_ts = int(ban_time_raw)
+            if len(ban_time_raw) == 13:
+                start_ts //= 1000
+            unlock_time = _humanize_epoch(str(start_ts + duration_seconds))
+            if unlock_time:
+                additions.append(f"解封时间：{unlock_time}")
+    if additions:
+        if time_index is not None:
+            anchor = time_index
+        else:
+            anchor = next(
+                (index for index, line in enumerate(lines) if line.startswith("封禁原因：")),
+                None,
+            )
+            if anchor is None:
+                anchor = next(
+                    (index for index, line in enumerate(lines) if line.startswith("账号状态：")),
+                    len(lines) - 1,
+                )
+        lines[anchor + 1 : anchor + 1] = additions
+    return "\n".join(lines).strip()
+
+
 def clean_payload(qq: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     """Normalize a third-party ban response without exposing its identity.
 
@@ -152,6 +255,7 @@ def clean_payload(qq: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         "data": {
             "qq": qq,
             "ban_time": _first_text(data, "ban_time", "banTime", "start_time", "startTime"),
+            "ban_duration": _first_text(data, "ban_duration", "banDuration", "duration"),
             "end_time": _first_text(data, "end_time", "endTime", "left_time", "leftTime")
             or ("账号状态正常" if status == "正常" else ""),
             "ban_reason": ban_reason,
@@ -191,18 +295,33 @@ def apply_compat_payload(payload: Dict[str, Any], compat: str = "") -> Dict[str,
 
 def format_lolban_text(payload: Dict[str, Any]) -> str:
     configured_text = str(payload.get("public_text") or "").strip()
-    if configured_text:
-        return configured_text
-
     data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
     status = str(data.get("status") or "未知")
+    if configured_text:
+        if status == "封禁":
+            return _format_configured_ban_text(configured_text, data)
+        return configured_text
+
     lines = ["账号封禁查询结果", "", f"QQ号码：{data.get('qq') or '-'}", f"账号状态：{status}"]
     if status == "封禁":
         lines.append(
             f"封禁原因：{data.get('ban_reason') or '第三方接口未提供封禁原因'}"
         )
-        if data.get("ban_time"):
-            lines.append(f"封禁时间：{data.get('ban_time')}")
+        ban_time = data.get("ban_time")
+        ban_time_raw = str(ban_time).strip() if ban_time not in (None, "") else ""
+        humanized_ban_time = _humanize_epoch(ban_time_raw)
+        if ban_time_raw:
+            lines.append(f"封禁时间：{humanized_ban_time or ban_time_raw}")
+        duration_text, duration_seconds = _humanize_duration(data.get("ban_duration"))
+        if duration_seconds:
+            lines.append(f"封禁时长：{duration_text}")
+            if humanized_ban_time:
+                start_ts = int(ban_time_raw)
+                if len(ban_time_raw) == 13:
+                    start_ts //= 1000
+                unlock_time = _humanize_epoch(str(start_ts + duration_seconds))
+                if unlock_time:
+                    lines.append(f"解封时间：{unlock_time}")
         if data.get("end_time"):
             lines.append(f"剩余时间：{data.get('end_time')}")
     if payload.get("source") == "stale":

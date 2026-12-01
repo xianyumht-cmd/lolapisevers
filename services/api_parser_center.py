@@ -529,6 +529,7 @@ def to_lolban_payload(qq: str, parsed: Mapping[str, Any]) -> Dict[str, Any]:
             "qq": qq,
             "status": status,
             "ban_time": _stringify(fields.get("ban_time")),
+            "ban_duration": _stringify(fields.get("ban_duration")),
             "end_time": _stringify(fields.get("end_time") or fields.get("remaining_time")),
             "ban_reason": ban_reason,
         },
