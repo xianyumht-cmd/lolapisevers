@@ -77,10 +77,10 @@ class LolBanReasonOutputTests(unittest.TestCase):
                     "ban_reason": "修改游戏客户端",
                 },
                 "public_text": (
-                    "账号封禁查询结果\\n\\n"
-                    "QQ号码：3834833723\\n账号状态：封禁\\n"
-                    "封禁原因：修改游戏客户端\\n"
-                    "封禁时间：1796119279\\n剩余时间："
+                    "账号封禁查询结果\n\n"
+                    "QQ号码：3834833723\n账号状态：封禁\n"
+                    "封禁原因：修改游戏客户端\n"
+                    "封禁时间：1796119279\n剩余时间："
                 ),
             },
         )
@@ -164,7 +164,7 @@ class LolBanReasonOutputTests(unittest.TestCase):
 
         self.assertEqual(
             format_lolban_text(payload),
-            "账号封禁查询结果\\n\\nQQ号码：97077000\\n账号状态：正常",
+            "账号封禁查询结果\n\nQQ号码：97077000\n账号状态：正常",
         )
 
     def test_stale_source_hint_remains_after_humanized_ban_details(self):
