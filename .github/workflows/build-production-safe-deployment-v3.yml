@@ -247,6 +247,18 @@ jobs:
           if ("$($serviceEntry.sha256)".ToLowerInvariant() -ne $targetServiceHash) {
             throw "V3 build-info lolban_service.py hash does not match the immutable target source."
           }
+          $parserEntry = @(
+            $buildInfo.source_manifest.files |
+              Where-Object { "$($_.path)" -eq "services/api_parser_center.py" }
+          ) | Select-Object -First 1
+          $targetParserPath = Join-Path $pwd "candidate-v3\services\api_parser_center.py"
+          if (-not $parserEntry -or -not (Test-Path -LiteralPath $targetParserPath -PathType Leaf)) {
+            throw "V3 build-info does not include the target services/api_parser_center.py."
+          }
+          $targetParserHash = (Get-FileHash -LiteralPath $targetParserPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ("$($parserEntry.sha256)".ToLowerInvariant() -ne $targetParserHash) {
+            throw "V3 build-info api_parser_center.py hash does not match the immutable target source."
+          }
 
           foreach ($flag in @(
             "candidate_tests_before_stop",
