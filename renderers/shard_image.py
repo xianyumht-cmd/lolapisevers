@@ -1,5 +1,6 @@
 import io
 import logging
+from services.service_quality import measured, span
 from typing import Any, Dict, Optional
 
 import requests
@@ -31,6 +32,7 @@ def download_hero_icon(ctx: AppContext, alias: str) -> Optional[bytes]:
     return None
 
 
+@measured("render", image=True)
 def build_shard_image_response(ctx: AppContext, payload: Dict[str, Any]) -> Response:
     try:
         from PIL import Image, ImageDraw
@@ -115,7 +117,8 @@ def build_shard_image_response(ctx: AppContext, payload: Dict[str, Any]) -> Resp
         footer_box = draw.textbbox((0, 0), footer, font=small_font)
         draw.text(((width - (footer_box[2] - footer_box[0])) // 2, height - 48), footer, fill=muted, font=small_font)
         buffer = io.BytesIO()
-        image.save(buffer, format="PNG", optimize=True)
+        with span("encode"):
+            image.save(buffer, format="PNG", optimize=True)
         return Response(content=buffer.getvalue(), media_type="image/png")
     except Exception as exc:
         logger.exception("shard_query image generation failed: %s", exc)

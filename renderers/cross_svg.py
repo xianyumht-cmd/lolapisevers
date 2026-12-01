@@ -1,4 +1,5 @@
 import html
+from services.service_quality import measured
 from typing import Any, Dict
 
 from fastapi.responses import Response
@@ -7,6 +8,7 @@ from utils.convert import safe_int
 from utils.time_utils import format_duration
 
 
+@measured("render", image=True)
 def build_cross_svg_response(payload: Dict[str, Any]) -> Response:
     rows = payload.get("recent_matches") if isinstance(payload.get("recent_matches"), list) else []
     name_text = str(payload.get("name") or "-")

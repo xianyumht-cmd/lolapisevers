@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import logging
+from services.service_quality import measured
 from typing import Any, Dict, List, Optional
 
 from fastapi.responses import Response
@@ -71,6 +72,7 @@ def _item_icon_url(item_id: Any) -> str:
     return f"{GTIMG_BASE}/item/{icon_id}.png" if icon_id else ""
 
 
+@measured("render", image=True)
 def build_cross_image_response(ctx: AppContext, payload: Dict[str, Any]) -> Response:
     cache_key = _battle_image_cache_key(payload)
     cached = _BATTLE_IMAGE_CACHE.get(cache_key)

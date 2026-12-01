@@ -5,6 +5,7 @@ import os
 import queue
 import threading
 import time
+from services.service_quality import measured
 from typing import Any, Dict, Iterable, List, Optional
 
 
@@ -261,6 +262,7 @@ def _schedule_image_refresh(cache: Any, url: str) -> bool:
         return False
 
 
+@measured("asset_prepare")
 def prefetch_image_urls(
     cache: Any,
     urls: Iterable[str],
@@ -358,6 +360,7 @@ def prefetch_image_urls(
     return result
 
 
+@measured("encode")
 def encode_png_limited(
     image: Any,
     *,

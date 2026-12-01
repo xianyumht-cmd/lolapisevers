@@ -33,6 +33,7 @@ import os
 import secrets
 import time
 import tempfile
+from services.service_quality import measured, observed_slot, span
 from http.cookiejar import Cookie
 from typing import Any, Dict, Optional
 
@@ -286,6 +287,7 @@ class So1PureClient(So1Client):
         with self._new_session(cookies) as session:
             return self._post_sync(session, path, body, sign)
 
+    @measured("upstream")
     async def _post(self, cookies: tuple[Cookie, ...], path: str,
                     body: Dict[str, Any], sign: bool = True) -> Dict[str, Any]:
         return await asyncio.to_thread(self._post_with_snapshot, cookies, path, body, sign)
@@ -326,6 +328,7 @@ class So1PureClient(So1Client):
                 raise So1ClientError("so1 login did not establish a session")
             return result
 
+    @measured("so1_auth")
     async def _ensure_login(self, acc: Dict[str, str]) -> tuple[Cookie, ...]:
         name = acc["username"]
         lock = self._http_locks.setdefault(name, asyncio.Lock())
@@ -437,16 +440,18 @@ class So1PureClient(So1Client):
                 "so1 match history lookup failed")
         return raw
 
+    @measured("so1_query")
     async def query_summoner(self, summoner_name: str,
                              region_name: Optional[str] = None) -> Dict[str, Any]:
         """与 So1Client.query_summoner 签名一致；内部走纯 HTTP + 账号轮换。"""
         # A refusal, quota error, or ambiguous upstream failure is not a
         # signal to repeat the same request with a different account.
-        async with self._query_semaphore:
+        async with observed_slot(self._query_semaphore):
             acc = self._next_account()
             started = time.monotonic()
             try:
-                result = await self._query_with_account(acc, summoner_name)
+                with span("so1_account", "slot-%d" % (self._accounts.index(acc) + 1)):
+                    result = await self._query_with_account(acc, summoner_name)
             except So1ClientError:
                 self.logger.warning("so1 query rejected")
                 raise
