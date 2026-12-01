@@ -92,6 +92,17 @@ try {
     if ("$($serviceEntry.sha256)".ToLowerInvariant() -ne (Get-Sha256 $targetServicePath)) {
         throw "Generated build-info has an incorrect lolban_service.py hash."
     }
+    $parserEntry = @(
+        $buildInfo.source_manifest.files |
+            Where-Object { "$($_.path)" -eq "services/api_parser_center.py" }
+    ) | Select-Object -First 1
+    if (-not $parserEntry) {
+        throw "Generated build-info is missing services/api_parser_center.py."
+    }
+    $targetParserPath = Join-Path $TargetSourceRoot "services\api_parser_center.py"
+    if ("$($parserEntry.sha256)".ToLowerInvariant() -ne (Get-Sha256 $targetParserPath)) {
+        throw "Generated build-info has an incorrect api_parser_center.py hash."
+    }
     Write-Host "Generated target build-info: commit=$TargetCommit files=$($buildInfo.source_manifest.file_count)"
 
     Write-Host "Reconstruct deployment tools"

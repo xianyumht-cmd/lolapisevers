@@ -1,5 +1,15 @@
 # Project state
 
+## 2026-12-01 — LolBan 封禁时间与时长可读化
+
+- `LolBanProvider.query()` 的 JSON body 不注入 form QQ（该修复已在 PR #119 合入，本任务保留并回归验证）；GET query 与 POST form 行为不变。
+- Parser Center `to_lolban_payload` 和 `clean_payload` 都保留字符串 `ban_duration`，兼容 `ban_duration` / `banDuration` / `duration`。
+- `format_lolban_text` 使用固定北京时间 UTC+08，将有效秒/毫秒时间戳格式化；有效时长显示天/小时/分钟，并在开始时间与时长均有效时计算预计解封时间。无法识别的时间仍原样显示，现有 `end_time` 文本保持不变。
+- Parser Center 的自定义 `public_text` 封禁模板同样经过后端时间可读化，不再绕过格式化逻辑；正常号自定义文本保持原样。
+- V3 Release 从不可变目标 worktree 生成 `payload/build-info.json`，验证 118 项 runtime manifest，并逐一校验 `services/lolban_service.py` 与 `services/api_parser_center.py` 的目标源码 hash。
+- 本任务不修改 ignored 生产配置、不触碰生产工作树、不部署或重启服务；正式更新仍由本地 verified Release updater 触发。
+
+
 ## 2026-12-01 — lolban JSON 请求体修复与 V3 发布验收
 
 - `LolBanProvider.query()` 对已配置 JSON body 的非 GET 请求不再注入 form `qq`；GET query 与 POST form 的既有自动注入行为保持不变。

@@ -179,8 +179,14 @@ V3 Release `lolapi-19a23a6cab25` passed package CI but local SYSTEM preflight st
   2. JSON Provider 的单测必须检查最终 `requests_kwargs` 中存在 `json` 且不存在 `data`，并分别保护既有 POST form / GET query 行为。
   3. 至少使用本地 HTTP stub 验证实际请求体可解析为 JSON 且 Content-Type 为 `application/json`；只检查配置对象或 `PreparedRequest.json_body` 不足以证明线上编码正确。
 
+## 2026-12-01 — Parser declarative fields cannot humanize time semantics
+
+- **现象**：WeGame 封禁 Provider 返回的 `start_stmp` / `duration` 是机器值，若直接透出会显示 Unix 秒数和秒数，用户无法判断封禁发生时间与预计解封时间。
+- **根因**：Parser Center 的声明式字段规则只负责路径提取、精确映射、默认值、字符串化和必填校验；模板只做占位符替换，不具备时区转换、时间戳范围判断或时间加法。把这些语义塞进 Provider 配置会重复实现且无法可靠处理。
+- **防止复发**：Parser 只提取并透传原始 `ban_duration`；`clean_payload` 也必须在白名单重建时保留它。北京时间固定使用标准库 UTC+08，在 `format_lolban_text` 统一做人类可读化；只转换 2000–2100 范围内的秒/毫秒时间戳，无法识别的文本或数字原样保留。回归同时覆盖标准文本和 Parser Center `public_text` 路径，防止模板短路后又显示裸时间戳。
+
 ## 2026-12-01 — V3 ZIP hashes can pass while target build-info is absent
 
 - **现象**：V3 外层 artifact、ZIP SHA-256 和部署包 manifest 均通过，但 ZIP 中没有独立的 `build-info.json`，无法在部署前检查目标 commit 与运行时源码清单。
 - **根因**：既有部署器只在生产目录完成目标 commit checkout 后调用 `Generate-BuildInfo.ps1`；V3 打包阶段没有把同一生成器的输出嵌入 ZIP。
-- **防止复发**：从不可变目标 worktree 调用仓库自带 `scripts/Generate-BuildInfo.ps1`，将输出放入 `payload/build-info.json`，并在 V3 CI 中验证完整 commit SHA、`dirty=false`、118 个文件、目标 `services/lolban_service.py` hash，以及该文件自身已纳入部署包 manifest。禁止手工拼装或改写 build-info。
+- **防止复发**：从不可变目标 worktree 调用仓库自带 `scripts/Generate-BuildInfo.ps1`，将输出放入 `payload/build-info.json`，并在 V3 CI 中验证完整 commit SHA、`dirty=false`、118 个文件、目标 `services/lolban_service.py` 与 `services/api_parser_center.py` hash，以及该文件自身已纳入部署包 manifest。禁止手工拼装或改写 build-info。

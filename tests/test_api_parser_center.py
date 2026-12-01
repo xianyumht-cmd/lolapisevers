@@ -42,6 +42,7 @@ LOLBAN_PROVIDER = {
             "qq": {"paths": ["data.qq"], "required": True, "string": True},
             "status": {"paths": ["data.status"], "required": True, "string": True},
             "ban_time": {"paths": ["data.ban_time"], "string": True},
+            "ban_duration": {"paths": ["data.ban_duration"], "string": True},
             "end_time": {"paths": ["data.end_time"], "string": True},
             "ban_reason": {
                 "paths": ["data.ban_reason", "data.reason"],
@@ -88,6 +89,24 @@ class ApiParserCenterTests(unittest.TestCase):
         self.assertNotIn("接口来源", normalized["public_text"])
         self.assertNotIn("Provider", normalized["public_text"])
         self.assertEqual(normalized["by"], "configured-provider")
+
+
+    def test_lolban_ban_duration_is_passed_through_as_text(self):
+        response = {
+            "code": 200,
+            "data": {
+                "qq": "3834833723",
+                "status": "封禁",
+                "ban_time": "1796119279",
+                "ban_duration": 94608000,
+                "ban_reason": "修改游戏客户端",
+            },
+        }
+
+        parsed = parse_response(LOLBAN_PROVIDER, response, status_code=200)
+        normalized = to_lolban_payload("3834833723", parsed)
+
+        self.assertEqual(normalized["data"]["ban_duration"], "94608000")
 
     def test_secret_reference_is_server_side_and_redacted(self):
         with patch.dict(os.environ, {"LOLMAP_API_TOKEN": "top-secret-token"}, clear=False):

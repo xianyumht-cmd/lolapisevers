@@ -175,5 +175,23 @@ A package ZIP and its outer metadata can pass hash validation while omitting the
 **Consequences**
 
 - V3 CI fails closed unless the embedded build-info has the exact 40-character target SHA, `dirty=false`, and exactly 118 runtime source entries.
-- The CI gate checks the `services/lolban_service.py` hash against the immutable target worktree.
+- The CI gate checks the `services/lolban_service.py` and `services/api_parser_center.py` hashes against the immutable target worktree.
 - The embedded file is covered by the package manifest; it is never manually authored or patched.
+
+## 2026-12-01 — LolBan time semantics are rendered by the backend formatter
+
+**Decision**
+
+Keep Parser Center declarative: it extracts the raw `ban_time` and `ban_duration` fields. Convert timestamps and durations to user-readable text only in `services/lolban_service.py:format_lolban_text`, not in Provider configuration.
+
+**Reasons**
+
+Parser field rules support path extraction, exact-value mapping, defaults, string conversion and required-field validation; templates only replace placeholders. They cannot reliably apply a timezone, validate epoch bounds or add a duration to a start timestamp. The same formatter also owns the legacy non-Parser Provider path, so one backend implementation avoids divergent time semantics.
+
+**Consequences**
+
+- Use a fixed UTC+08 timezone from the standard library, avoiding an IANA timezone database dependency on Windows.
+- Preserve unrecognized textual timestamps and out-of-range numeric values verbatim.
+- Show duration only when it is a positive numeric value within the supported 100-year bound; show an estimated unlock time only when both the start timestamp and duration are valid.
+- Keep existing `end_time` / `剩余时间` output unchanged.
+- Preserve the duration field through both Parser Center normalization and the legacy clean-payload whitelist.
