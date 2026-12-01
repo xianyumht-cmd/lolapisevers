@@ -5,7 +5,7 @@
 - `LolBanProvider.query()` 对已配置 JSON body 的非 GET 请求不再注入 form `qq`；GET query 与 POST form 的既有自动注入行为保持不变。
 - 回归覆盖最终 `requests_kwargs` 的 JSON/form/GET 三种形态，并通过本地 HTTP stub 检查实际 JSON 请求体与 `Content-Type: application/json`。
 - 默认解析中心模板新增禁用状态的 `lolban-cha` JSON Provider 示例；Secret 使用 `$secret:CHA_LOLMAP_API_KEY`，不配置 `fields.qq`。生产 ignored 配置 `config/interface-parser-center.json` 不属于本次修改。
-- 发布门槛：V3 构建必须从目标 Git commit 重新生成 `build-info.json`，`commit_sha` 为完整 40 位、`dirty=false`，source manifest 为 118 个运行时文件，并包含本次更新后的 `services/lolban_service.py` SHA-256。PR 候选包不是最终 Release；最终包以合并后 master push 触发的 V3 build/publish 为准。
+- 发布门槛：V3 构建从不可变目标 worktree 调用仓库自带 `Generate-BuildInfo.ps1`，并把生成结果嵌入 `payload/build-info.json`；CI 必须验证 `commit_sha` 为完整 40 位、`dirty=false`、source manifest 恰好 118 个运行时文件，并与目标 `services/lolban_service.py` 的实际 SHA-256 一致。部署器安装时仍会在生产目录重新生成正式 `build-info.json`。PR 候选包不是最终 Release；最终包以合并后 master push 触发的 V3 build/publish 为准。
 - 本任务不部署或重启生产服务；生产更新仍由本地 WebUI 的已验证 Release updater 显式触发。
 
 ## 2026-12-01 — V3 offline preflight hotfix

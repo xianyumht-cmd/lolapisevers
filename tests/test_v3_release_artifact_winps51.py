@@ -27,6 +27,31 @@ class V3ReleaseArtifactWinPS51Tests(unittest.TestCase):
         ):
             self.assertIn(marker, text)
 
+    def test_builder_embeds_generated_build_info_from_immutable_target(self) -> None:
+        builder = (ROOT / "ops" / "Build-FullBugRepairPackageV3.ps1").read_text(
+            encoding="utf-8"
+        )
+        for marker in (
+            "[string]$TargetSourceRoot",
+            "scripts\\Generate-BuildInfo.ps1",
+            "Generated build-info does not attest the clean target commit.",
+            "Generated build-info must contain 118 clean runtime source entries.",
+            "services/lolban_service.py",
+            'Join-Path $payloadRoot "build-info.json"',
+        ):
+            self.assertIn(marker, builder)
+
+    def test_workflow_builds_and_verifies_target_build_info(self) -> None:
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn('-TargetSourceRoot "$pwd\\candidate-v3"', text)
+        for marker in (
+            'payload\\build-info.json',
+            "V3 payload build-info must contain exactly 118 runtime source entries.",
+            "V3 payload build-info does not attest a clean 40-character target commit.",
+            "V3 build-info lolban_service.py hash does not match the immutable target source.",
+        ):
+            self.assertIn(marker, text)
+
     def test_workflow_patches_before_verifying_and_publishing(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
         patch_step = text.index("Patch V3 WinPS5.1 native process stderr handling")

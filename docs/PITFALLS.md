@@ -178,3 +178,9 @@ V3 Release `lolapi-19a23a6cab25` passed package CI but local SYSTEM preflight st
   1. 非 GET Provider 只有在没有 JSON body 时才允许自动注入 form `qq`；GET 仍注入 query。
   2. JSON Provider 的单测必须检查最终 `requests_kwargs` 中存在 `json` 且不存在 `data`，并分别保护既有 POST form / GET query 行为。
   3. 至少使用本地 HTTP stub 验证实际请求体可解析为 JSON 且 Content-Type 为 `application/json`；只检查配置对象或 `PreparedRequest.json_body` 不足以证明线上编码正确。
+
+## 2026-12-01 — V3 ZIP hashes can pass while target build-info is absent
+
+- **现象**：V3 外层 artifact、ZIP SHA-256 和部署包 manifest 均通过，但 ZIP 中没有独立的 `build-info.json`，无法在部署前检查目标 commit 与运行时源码清单。
+- **根因**：既有部署器只在生产目录完成目标 commit checkout 后调用 `Generate-BuildInfo.ps1`；V3 打包阶段没有把同一生成器的输出嵌入 ZIP。
+- **防止复发**：从不可变目标 worktree 调用仓库自带 `scripts/Generate-BuildInfo.ps1`，将输出放入 `payload/build-info.json`，并在 V3 CI 中验证完整 commit SHA、`dirty=false`、118 个文件、目标 `services/lolban_service.py` hash，以及该文件自身已纳入部署包 manifest。禁止手工拼装或改写 build-info。
