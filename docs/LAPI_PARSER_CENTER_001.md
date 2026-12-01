@@ -49,3 +49,53 @@ by
 ```
 
 机器可读计划见 `docs/LAPI_PARSER_CENTER_001_PLAN.json`。
+
+## JSON 体 Provider 写法
+
+POST JSON 接口应把参数放在 `request.json` 中，不要同时配置重复的 `request.form`。例如：
+
+```json
+{
+  "id": "lolban-cha",
+  "enabled": false,
+  "request": {
+    "method": "POST",
+    "url": "https://cha.lolmap.cn/api/league/ban-check",
+    "headers": {
+      "Token": "$secret:CHA_LOLMAP_API_KEY"
+    },
+    "json": {
+      "qq": "$qq"
+    },
+    "timeout_seconds": 10
+  },
+  "parser": {
+    "success": {
+      "path": "status",
+      "op": "eq",
+      "value": 1
+    },
+    "outcomes": [
+      {
+        "name": "clear",
+        "when": {
+          "path": "msg",
+          "op": "contains",
+          "value": "正常"
+        }
+      },
+      {
+        "name": "hit",
+        "when": {
+          "path": "msg",
+          "op": "regex",
+          "value": "封禁|冻结|封停|封号"
+        }
+      }
+    ],
+    "default_outcome": "unknown"
+  }
+}
+```
+
+`$secret:CHA_LOLMAP_API_KEY` 在服务端从环境变量解析，不能把真实 Token 写进配置模板。JSON Provider 的请求体已经包含 `qq` 时，不要再用 `fields.qq` 校验上游回传账号；某些接口不返回该字段，强制映射会把有效响应误判为“上游账号与查询账号不一致”。`LolBanProvider` 对带 JSON 体的非 GET 请求不会额外注入 form 参数，避免 `requests` 因同时收到 `data` 和 `json` 而丢弃 JSON 体。

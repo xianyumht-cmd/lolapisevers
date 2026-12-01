@@ -4,10 +4,14 @@ import os
 import threading
 import time
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
+
+from services.api_parser_center import ProviderExecution
 
 from cache import TTLCache
 from services.lolban_service import (
+    LolBanProvider,
     LolBanService,
     clean_payload,
     create_lolban_service,
@@ -214,6 +218,148 @@ class LolBanServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(service.providers), 1)
         self.assertEqual(service.providers[0].timeout_seconds, 17.5)
 
+
+    def test_post_json_provider_uses_only_json_request_body(self):
+        provider = LolBanProvider(
+            name="json-provider",
+            url="https://example.test/api/league/ban-check",
+            method="POST",
+            json_body={"qq": "$qq"},
+        )
+        captured = {}
+
+        def capture_request(prepared):
+            captured.update(prepared.requests_kwargs())
+            result = payload("97077000")
+            return ProviderExecution(
+                status_code=200,
+                elapsed_ms=0,
+                content_type="application/json",
+                payload=result,
+                text=json.dumps(result),
+            )
+
+        with patch(
+            "services.lolban_service.execute_request",
+            side_effect=capture_request,
+        ):
+            provider.query("97077000")
+
+        self.assertEqual(captured["json"], {"qq": "97077000"})
+        self.assertNotIn("data", captured)
+        self.assertEqual(
+            {key for key in ("json", "data") if key in captured},
+            {"json"},
+        )
+
+    def test_post_form_provider_still_injects_qq_into_form(self):
+        provider = LolBanProvider(
+            name="form-provider",
+            url="https://example.test/query",
+            method="POST",
+            form={"action": "query_lol"},
+        )
+        captured = {}
+
+        def capture_request(prepared):
+            captured.update(prepared.requests_kwargs())
+            result = payload("97077000")
+            return ProviderExecution(
+                status_code=200,
+                elapsed_ms=0,
+                content_type="application/json",
+                payload=result,
+                text=json.dumps(result),
+            )
+
+        with patch(
+            "services.lolban_service.execute_request",
+            side_effect=capture_request,
+        ):
+            provider.query("97077000")
+
+        self.assertEqual(
+            captured["data"],
+            {"action": "query_lol", "qq": "97077000"},
+        )
+        self.assertNotIn("json", captured)
+
+    def test_get_provider_still_injects_qq_into_query(self):
+        provider = LolBanProvider(
+            name="get-provider",
+            url="https://example.test/query",
+            method="GET",
+            query_params={"token": "test-token"},
+        )
+        captured = {}
+
+        def capture_request(prepared):
+            captured.update(prepared.requests_kwargs())
+            result = payload("97077000")
+            return ProviderExecution(
+                status_code=200,
+                elapsed_ms=0,
+                content_type="application/json",
+                payload=result,
+                text=json.dumps(result),
+            )
+
+        with patch(
+            "services.lolban_service.execute_request",
+            side_effect=capture_request,
+        ):
+            provider.query("97077000")
+
+        self.assertEqual(
+            captured["params"],
+            {"token": "test-token", "qq": "97077000"},
+        )
+        self.assertNotIn("data", captured)
+        self.assertNotIn("json", captured)
+
+    def test_post_json_provider_sends_json_body_to_local_stub(self):
+        received = {}
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                content_length = int(self.headers.get("Content-Length", "0"))
+                received["body"] = self.rfile.read(content_length)
+                received["content_type"] = self.headers.get("Content-Type", "")
+                response_body = json.dumps(payload("97077000")).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(response_body)))
+                self.end_headers()
+                self.wfile.write(response_body)
+
+            def log_message(self, _format, *_args):
+                return
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            provider = LolBanProvider(
+                name="json-stub-provider",
+                url=(
+                    f"http://127.0.0.1:{server.server_port}"
+                    "/api/league/ban-check"
+                ),
+                method="POST",
+                headers={"Content-Type": "application/json"},
+                json_body={"qq": "$qq"},
+            )
+            result = provider.query("97077000")
+        finally:
+            server.shutdown()
+            server.server_close()
+            worker.join(timeout=2)
+
+        request_body = received["body"].decode("utf-8")
+        self.assertEqual(received["content_type"], "application/json")
+        self.assertEqual(json.loads(request_body), {"qq": "97077000"})
+        self.assertNotIn("qq=", request_body)
+        self.assertEqual(result["data"]["qq"], "97077000")
 
 if __name__ == "__main__":
     unittest.main()

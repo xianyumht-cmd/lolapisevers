@@ -145,3 +145,19 @@ Adopt Ruff as a required Python CI gate, but start with correctness-oriented rul
 ## 2026-12-01 — Strict CI versus optional offline Node recheck
 
 Node remains mandatory in CI for all WebUI JavaScript syntax validation. The verified V3 offline candidate preflight may explicitly tolerate an absent Node executable; it still performs required asset checks and must fail on syntax errors when Node is available. This preserves the existing offline deployment contract without adding a machine-wide Node dependency. Candidate diagnostics are accessible to elevated built-in Administrators via a narrowly scoped additive ACL, not by relaxing service or production ACLs.
+
+## 2026-12-01 — JSON Body Provider 不注入自动 form 参数
+
+**Decision**
+
+When a non-GET LolBan Provider has a configured JSON body, `LolBanProvider.query()` must not inject the fallback QQ parameter into `form`. GET providers continue to inject into query parameters, and non-GET form providers continue to inject into form data.
+
+**Reasons**
+
+The shared request builder exposes form data as `requests`' `data` argument and JSON as `json`. When both are non-empty, `requests` uses the form body and drops the JSON body. Keeping the JSON provider's body exclusive preserves its configured wire protocol.
+
+**Consequences**
+
+- JSON-body request tests assert that the final request kwargs contain `json` and not `data`.
+- POST form and GET query injection remain regression-tested.
+- A local HTTP stub verifies the serialized request body and Content-Type, not just the intermediate configuration.
