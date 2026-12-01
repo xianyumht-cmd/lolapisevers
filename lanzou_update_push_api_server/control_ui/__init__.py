@@ -13,6 +13,7 @@ from .lol_patch import render_lol_patch_page
 from .lolban import render_lolban_console_page
 from .operations import render_diagnostics_page, render_logs_page, render_system_page
 from .pages import render_overview_page as _render_overview_page
+from .pages import render_service_quality_page
 from .target_file_watch import render_target_file_watch_page
 
 ASSET_DIRECTORY = Path(__file__).resolve().parent / "assets"
@@ -38,6 +39,7 @@ __all__ = [
     "render_lolban_console_page",
     "render_main_config_page",
     "render_overview_page",
+    "render_service_quality_page",
     "render_system_page",
     "render_target_file_watch_page",
     "render_targets_page",

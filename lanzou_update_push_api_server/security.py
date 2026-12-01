@@ -23,6 +23,7 @@ PUBLIC_PATHS = {
     "/target-file-watch",
     "/api-debugger",
     "/logs",
+    "/service-quality",
     "/diagnostics",
     "/system",
     "/lol-patch",

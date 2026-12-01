@@ -324,3 +324,13 @@ tbody tr:last-child td { border-bottom: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
 }
+
+
+.quality-filters { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-bottom:14px; }
+.quality-filters label { display:flex; gap:8px; align-items:center; }
+.quality-filters select { min-height:34px; padding:4px 8px; border:1px solid var(--border-strong); border-radius:6px; color:var(--text); background:var(--surface); }
+.quality-trend { height:108px; display:flex; gap:3px; align-items:flex-end; padding:8px 0; color:var(--text-muted); }
+.quality-bar { flex:1; min-width:2px; background:#1677b8; border-radius:3px 3px 0 0; }
+.quality-bar-failed { background:#c75b36; }
+.quality-stack-item { padding:8px 0; overflow-wrap:anywhere; border-bottom:1px solid var(--border); }
+.quality-trace { white-space:pre-wrap; overflow-wrap:anywhere; max-height:420px; overflow:auto; font-family:var(--font-mono); font-size:12px; }

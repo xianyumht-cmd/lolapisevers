@@ -31,6 +31,7 @@ _NAVIGATION_GROUPS = (
         "系统管理",
         (
             ("main-config", "/main-config", "主接口配置", "server"),
+            ("service-quality", "/service-quality", "服务质量", "activity"),
             ("logs", "/logs", "运行日志", "file-text"),
             ("diagnostics", "/diagnostics", "诊断与修复", "activity"),
             ("system", "/system", "安全与回滚", "lock"),

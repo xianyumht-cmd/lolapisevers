@@ -785,7 +785,7 @@ def read_summary(window="24h", feature="all", build="all", path=DB_PATH, now=Non
     result = {"schema_version": "service-quality-summary.v1", "state": "unavailable",
               "from": since, "to": now, "resolution_seconds": resolution,
               "requests": _stat([]), "metrics": [], "features": [], "builds": [],
-              "trend": [], "runtime": {}, "findings": []}
+              "trend": [], "runtime": {}, "findings": [], "recent": []}
     try:
         with closing(_read_only(path)) as db:
             db.execute("BEGIN")
@@ -831,6 +831,17 @@ def read_summary(window="24h", feature="all", build="all", path=DB_PATH, now=Non
                     value["heartbeat_at"] = ts
                     value["stale"] = now - ts > 90 or bool(value.get("stopping"))
                     result["runtime"][role] = value
+            for (body,) in db.execute("SELECT body FROM quality_events WHERE ts>=? ORDER BY ts DESC LIMIT 1000", (since,)):
+                event = json.loads(body)
+                if feature != "all" and event.get("feature") != feature:
+                    continue
+                if build != "all" and event.get("build") != build:
+                    continue
+                result["recent"].append({key: event.get(key) for key in
+                    ("request_id", "timestamp", "feature", "build", "outcome",
+                     "http_status", "duration_ms", "error_code")})
+                if len(result["recent"]) >= 30:
+                    break
             api = result["runtime"].get("api", {})
             result["state"] = "stale" if api.get("stale", True) else "ok"
             if api.get("dropped", 0):
@@ -839,7 +850,21 @@ def read_summary(window="24h", feature="all", build="all", path=DB_PATH, now=Non
                 n = feat["n"]
                 if n >= 20 and feat["outcomes"].get("failed", 0) / n >= .2:
                     result["findings"].append({"code": "high_failure_fraction", "feature": feat["feature"],
-                                               "n": n, "failed": feat["outcomes"]["failed"]})
+                                               "n": n, "failed": feat["outcomes"]["failed"],
+                                               "next": "inspect_failed_traces"})
+            for metric in result["metrics"]:
+                if metric["metric"] == "stage" and metric["n"] >= 20 and metric["p95"] is not None:
+                    if metric["p95"] >= 5000:
+                        result["findings"].append({"code": "slow_stage", "stage": metric["label"],
+                                                   "n": metric["n"], "p95_ms": metric["p95"],
+                                                   "next": "compare_stage_against_release_baseline"})
+            if api.get("dropped", 0):
+                result["findings"].append({"code": "collection_incomplete",
+                                           "dropped": api["dropped"],
+                                           "next": "inspect_writer_and_disk"})
+            if api.get("stale", True):
+                result["findings"].append({"code": "collector_heartbeat_missing_or_stale",
+                                           "next": "inspect_local_api_process"})
     except (sqlite3.Error, OSError, ValueError):
         # Missing/unavailable DB is not a successful query window.
         result["state"] = "unavailable"

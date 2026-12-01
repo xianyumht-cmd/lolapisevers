@@ -13,6 +13,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.responses import JSONResponse
 
 from core.build_info import load_build_info
+from services.service_quality import QualityWriter
 from .admin_api import build_admin_overview
 from .api_debugger import fetch_openapi, invoke_api
 from .config import AppConfig, sanitized_config
@@ -93,10 +94,21 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         await service.start()
+        writer = None
         try:
+            try:
+                writer = QualityWriter(role="control", build=build_info.get("commit_sha"))
+                writer.start()
+            except Exception:
+                # The management console is independent of the optional collector.
+                writer = None
             yield
         finally:
-            await service.stop()
+            try:
+                await service.stop()
+            finally:
+                if writer is not None:
+                    await asyncio.to_thread(writer.stop)
 
     app = FastAPI(
         title="Lanzou Update Push API Server",

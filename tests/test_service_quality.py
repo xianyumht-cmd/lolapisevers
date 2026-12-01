@@ -57,6 +57,30 @@ class ServiceQualityTests(unittest.TestCase):
             self.assertEqual(summary["state"], "incomplete")
             self.assertEqual(q.read_trace(event["request_id"], path=db), event)
 
+    def test_console_route_is_public_but_quality_data_requires_token(self):
+        import os
+        from unittest.mock import patch
+        from fastapi.testclient import TestClient
+        from lanzou_update_push_api_server.config import AppConfig
+        from lanzou_update_push_api_server.server import create_app
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+                os.environ, {"WEBUI_ADMIN_TOKEN": "quality-test-token"}):
+            app = create_app(AppConfig(state_path=Path(directory) / "state.json",
+                                       watchers=[], scan_on_start=False))
+            with patch("lanzou_update_push_api_server.control_extensions.read_summary",
+                       return_value={"state": "unavailable"}) as reader:
+                client = TestClient(app)
+                shell = client.get("/service-quality")
+                self.assertEqual(shell.status_code, 200)
+                self.assertIn("qualityTrend", shell.text)
+                self.assertEqual(client.get("/admin/service-quality").status_code, 401)
+                reader.assert_not_called()
+                result = client.get("/admin/service-quality",
+                                    headers={"x-admin-token": "quality-test-token"})
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(result.json(), {"state": "unavailable"})
+
     def test_no_database_read_does_not_create_file(self):
         with tempfile.TemporaryDirectory() as directory:
             db = Path(directory) / "missing.db"
