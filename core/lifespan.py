@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from core.context import create_app_context
+from services.service_quality import QualityWriter, configure_so1
 from services.target_file_watch_runtime import create_target_file_watch_service
 
 
@@ -14,12 +15,22 @@ async def lifespan(app: FastAPI):
     ctx = None
     client = None
     target_file_watch_service = None
+    writer = None
+    try:
+        writer = QualityWriter(build=app.state.build_info.get("commit_sha"))
+        writer.start()
+        app.state.quality_writer = writer
+    except Exception as exc:
+        logger.warning("quality startup failed: %s", type(exc).__name__)
 
     try:
         ctx = create_app_context(config=app.state.config)
         app.state.ctx = ctx
         app.state.so1_client = ctx.so1_client
         client = ctx.so1_client
+        transport = ctx.config.so1_transport
+        configure_so1(transport, len(getattr(client, "_accounts", ())) if transport == "pure" else 1,
+                      getattr(client, "_max_concurrent_pages", None))
     except Exception as exc:
         logger.error("startup application context creation failed: %s", type(exc).__name__)
 
@@ -55,3 +66,7 @@ async def lifespan(app: FastAPI):
                 await client.close_browser()
         except Exception as exc:
             logger.error("shutdown browser close failed: %s", exc)
+        finally:
+            app.state.quality_writer = None
+            if writer is not None:
+                await asyncio.to_thread(writer.stop)

@@ -5,12 +5,14 @@ import copy
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextvars import copy_context
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
 
 from core.context import AppContext
+from services.service_quality import measured
 from services.aram_upstream_state import (
     load_aram_payload_snapshot,
     load_champion_catalog,
@@ -341,11 +343,13 @@ def build_aram_augment_payload(
     slug_candidates = _slug_candidates(hero)
 
     augment_future = _opgg_executor.submit(
+        copy_context().run,
         _fetch_augment_rows,
         ctx,
         slug_candidates,
     )
     build_future = _opgg_executor.submit(
+        copy_context().run,
         _fetch_optional_build,
         ctx,
         slug_candidates,
@@ -471,6 +475,7 @@ def _payload_copy_for_response(
     return result
 
 
+@measured("query_data")
 async def query_aram_augments(ctx: AppContext, *, hero: str) -> Dict[str, Any]:
     request_started = time.perf_counter()
     lookup_started = time.perf_counter()

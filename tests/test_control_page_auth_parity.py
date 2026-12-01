@@ -16,6 +16,8 @@ from lanzou_update_push_api_server.server import create_app
 # x-admin-token, so whitelisting a page costs nothing while gating one replaces
 # the page with a JSON 401 body.
 DATA_ENDPOINTS = (
+    "/admin/service-quality",
+    "/admin/service-quality/trace/0123456789abcdef0123456789abcdef",
     "/admin/image-cache",
     "/admin/image-cache/sync",
     "/admin/parser-center",
@@ -53,6 +55,7 @@ class ControlPageAuthParityTests(unittest.TestCase):
     def test_html_page_routes_were_discovered(self):
         self.assertIn("/", self.page_paths)
         self.assertIn("/image-cache", self.page_paths)
+        self.assertIn("/service-quality", self.page_paths)
 
     def test_every_html_page_shell_is_public(self):
         gated = sorted(path for path in self.page_paths if not is_public_path(path))

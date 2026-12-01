@@ -6,6 +6,7 @@ import os
 import re
 import threading
 import uuid
+from services.service_quality import measured
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -136,6 +137,7 @@ class PersistentSnapshotStore:
             except OSError:
                 pass
 
+    @measured("snapshot")
     def save(
         self,
         source_id: str,
@@ -200,6 +202,7 @@ class PersistentSnapshotStore:
         except OSError:
             return ""
 
+    @measured("snapshot")
     def load(self, source_id: str, max_age_seconds: Optional[int] = None) -> SnapshotLoadResult:
         normalized = self.validate_source_id(source_id)
         path = self.path_for(normalized)

@@ -54,3 +54,8 @@ The task action contains no GitHub credential. GitHub Release Token use ends at 
 ## SO1 HTTP candidate safety boundary (unreleased)
 
 Separate worker-owned HTTP Sessions from private account cookie snapshots. Authentication refresh may serialize state updates, but the query body does not hold an account-wide lock. Readiness checks transport and authentication separately, without login or account rotation. Session initialization belongs to startup or the explicit existing admin action, not the readiness route. Preserve the existing V3 field names and readiness assertions; transport reachability alone is not authenticated readiness.
+
+
+## Passive service quality
+
+5001 ASGI middleware opens one scoped trace per supported business route, records completion after ASGI response send, and enqueues an allowlisted event. Context variables propagate to `asyncio.to_thread` and explicitly to ARAM worker tasks. A bounded daemon writes `data/service-quality.db` using SQLite WAL. The 6178 control process reads history without upstream calls and independently writes its own process heartbeat. `/service-quality` is the public UI shell; `/admin/service-quality` and `/admin/service-quality/trace/{request_id}` inherit the existing admin authentication. Aggregation uses mergeable histogram bins rather than averaging percentiles. Request IDs are random server UUIDs; raw payloads, URLs, usernames, QQ IDs and credential material are excluded. Resource gauges describe the Python processes, not whole-machine utilization or browser children.

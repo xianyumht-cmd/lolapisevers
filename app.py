@@ -11,6 +11,7 @@ def build_app() -> FastAPI:
     from core.build_info import load_build_info
     from core.config import load_config
     from core.lifespan import lifespan
+    from services.service_quality import QualityMiddleware
     from services.parser_center_multipart import install_parser_center_multipart_support
 
     install_parser_center_multipart_support()
@@ -43,6 +44,8 @@ def build_app() -> FastAPI:
     app.state.build_info = build_info
     # Runtime resources are created by the FastAPI lifespan, not while the
     # application object and router graph are merely being assembled.
+    app.state.quality_writer = None
+    app.add_middleware(QualityMiddleware)
     app.state.ctx = None
     app.state.so1_client = None
     app.state.target_file_watch_service = None
@@ -73,4 +76,6 @@ if __name__ == "__main__":
         application,
         host=config.app_host,
         port=config.app_port,
+        # Avoid collecting raw QQ / Riot ID query strings in access logs.
+        access_log=False,
     )

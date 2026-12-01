@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import time
+from services.service_quality import measured, observed_slot
 from typing import Any, Dict, Optional
 
 from playwright.async_api import async_playwright, Browser, BrowserContext, Page
@@ -114,6 +115,7 @@ class So1Client:
         except Exception:
             return False
 
+    @measured("so1_auth")
     async def _login(self, page: Page) -> None:
         if await self._is_logged_in(page):
             self._readiness_cache = (time.monotonic(), True, "authenticated")
@@ -227,8 +229,9 @@ class So1Client:
                 return await self._browser.new_context()
             raise
 
+    @measured("so1_query")
     async def query_summoner(self, summoner_name: str, region_name: Optional[str] = None) -> Dict[str, Any]:
-        async with self._query_semaphore:
+        async with observed_slot(self._query_semaphore):
             last_error = ""
             for attempt in range(3):
                 context = None
@@ -248,7 +251,7 @@ class So1Client:
                         await context.storage_state(path=self._state_path)
                         return raw
                     except So1ClientError as exc:
-                        self.logger.info("signed api query unavailable, falling back to page search: %s", exc)
+                        self.logger.info("signed api query unavailable, falling back to page search: %s", type(exc).__name__)
                         last_error = str(exc)
 
                     responses: Dict[str, Dict[str, Any]] = {}
@@ -293,12 +296,12 @@ class So1Client:
                     return raw
                 except So1ClientError as exc:
                     last_error = str(exc)
-                    self.logger.error("so1 query failed attempt=%s error=%s", attempt + 1, exc)
+                    self.logger.warning("so1 query failed attempt=%s error=%s", attempt + 1, type(exc).__name__)
                     if page is not None:
                         await self._capture_debug_screenshot(page)
                 except Exception as exc:
                     last_error = str(exc)
-                    self.logger.exception("so1 query exception attempt=%s error=%s", attempt + 1, exc)
+                    self.logger.warning("so1 query exception attempt=%s error=%s", attempt + 1, type(exc).__name__)
                     if page is not None:
                         await self._capture_debug_screenshot(page)
                     msg = str(exc).lower()
@@ -312,6 +315,7 @@ class So1Client:
                             pass
             raise So1ClientError(f"so1 query failed after retries: {last_error or 'unknown error'}")
 
+    @measured("upstream")
     async def _query_summoner_via_signed_api(self, page: Page, summoner_name: str) -> Dict[str, Any]:
         game_name, tag_line = self._split_riot_id(summoner_name)
         if not game_name or not tag_line:
@@ -447,6 +451,7 @@ class So1Client:
         game_name, tag_line = summoner_name.split("#", 1)
         return game_name.strip(), tag_line.strip()
 
+    @measured("parse")
     async def _parse_and_store_response(self, response, responses_dict):
         try:
             resp_json = await response.json()

@@ -12,6 +12,7 @@ fid/
 data/image-cache/
 data/upstream_snapshots/
 /data/*.db
+/data/service-quality.db-*
 
 .so1_state.json
 .so1_token.txt

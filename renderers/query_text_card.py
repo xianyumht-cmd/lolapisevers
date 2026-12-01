@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from services.service_quality import measured
 from typing import Any, Mapping
 
 from fastapi.responses import Response
@@ -21,6 +22,7 @@ _TITLES = {
 }
 
 
+@measured("render", image=True)
 def build_query_text_card_response(
     feature: str,
     text: str,

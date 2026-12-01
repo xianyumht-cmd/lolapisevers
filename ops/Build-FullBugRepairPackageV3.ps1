@@ -75,11 +75,11 @@ try {
         throw "Generated build-info does not attest the clean target commit."
     }
     if (
-        [int]$buildInfo.source_manifest.file_count -ne 118 -or
-        @($buildInfo.source_manifest.files).Count -ne 118 -or
+        [int]$buildInfo.source_manifest.file_count -ne 119 -or
+        @($buildInfo.source_manifest.files).Count -ne 119 -or
         $buildInfo.source_manifest.tracked_runtime_dirty -ne $false
     ) {
-        throw "Generated build-info must contain 118 clean runtime source entries."
+        throw "Generated build-info must contain 119 clean runtime source entries."
     }
     $serviceEntry = @(
         $buildInfo.source_manifest.files |
@@ -102,6 +102,11 @@ try {
     $targetParserPath = Join-Path $TargetSourceRoot "services\api_parser_center.py"
     if ("$($parserEntry.sha256)".ToLowerInvariant() -ne (Get-Sha256 $targetParserPath)) {
         throw "Generated build-info has an incorrect api_parser_center.py hash."
+    }
+    $qualityEntry = @($buildInfo.source_manifest.files | Where-Object { "$($_.path)" -eq "services/service_quality.py" }) | Select-Object -First 1
+    $targetQualityPath = Join-Path $TargetSourceRoot "services\service_quality.py"
+    if (-not $qualityEntry -or "$($qualityEntry.sha256)".ToLowerInvariant() -ne (Get-Sha256 $targetQualityPath)) {
+        throw "Generated build-info is missing or mismatches services/service_quality.py."
     }
     Write-Host "Generated target build-info: commit=$TargetCommit files=$($buildInfo.source_manifest.file_count)"
 

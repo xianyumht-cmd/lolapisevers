@@ -2,6 +2,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from core.context import AppContext
+from services.service_quality import measured, span
 from services.cross_formatter import build_cross_pretty
 from services.cross_snapshot_service import get_cross_snapshot, upsert_cross_snapshot
 from so1_client import So1ClientError
@@ -9,6 +10,7 @@ from so1_client import So1ClientError
 logger = logging.getLogger("LOLDataSystem")
 
 
+@measured("parse")
 def consume_cross_raw(raw_payload: Dict[str, Any]) -> Dict[str, Any]:
     basic = None
     rank = None
@@ -37,15 +39,18 @@ def consume_cross_raw(raw_payload: Dict[str, Any]) -> Dict[str, Any]:
     return {"basic": basic, "rank": rank, "history": history, "errors": errors}
 
 
+@measured("query_data")
 async def query_cross(ctx: AppContext, *, name: str, region: Optional[str], output_format: str) -> Dict[str, Any]:
     region_str = region.strip() if region else None
     region_key = region_str or "AUTO"
     cache_key = f"cross:{name}:{region_key}:{output_format}"
     cache_hit, cache_ttl = ctx.cross_cache.get_with_remaining_ttl(cache_key)
     if isinstance(cache_hit, dict):
-        cache_hit["source"] = "cache"
-        cache_hit["cache_expires_in"] = cache_ttl
-        return cache_hit
+        result = dict(cache_hit)
+        result["cache_origin"] = str(result.get("cache_origin") or result.get("source") or "")
+        result["source"] = "cache"
+        result["cache_expires_in"] = cache_ttl
+        return result
 
     db_instance = ctx.ensure_db()
     upstream_error = ""
@@ -68,16 +73,17 @@ async def query_cross(ctx: AppContext, *, name: str, region: Optional[str], outp
                 errors.extend(parsed_fallback["errors"])
                 raw.update(fallback_raw)
 
-        pretty_payload = build_cross_pretty(
-            name=name,
-            region=region_str or "",
-            basic=basic,
-            rank=rank,
-            history=history,
-            errors=errors,
-            cache=ctx.cross_cache,
-            logger=ctx.logger,
-        )
+        with span("parse"):
+            pretty_payload = build_cross_pretty(
+                name=name,
+                region=region_str or "",
+                basic=basic,
+                rank=rank,
+                history=history,
+                errors=errors,
+                cache=ctx.cross_cache,
+                logger=ctx.logger,
+            )
         pretty_payload["source"] = "live"
         pretty_payload["is_stale"] = False
         pretty_payload["snapshot_updated_at"] = ""
@@ -110,10 +116,10 @@ async def query_cross(ctx: AppContext, *, name: str, region: Optional[str], outp
         return response_payload
     except So1ClientError as exc:
         upstream_error = str(exc)
-        logger.error("跨区查询失败: %s", exc)
+        logger.warning("battle upstream rejected: %s", type(exc).__name__)
     except Exception as exc:
         upstream_error = str(exc)
-        logger.exception("跨区查询异常 name=%s", name)
+        logger.warning("battle query failed: %s", type(exc).__name__)
 
     snapshot = await get_cross_snapshot(db_instance, query_name=name, region=region_key) if db_instance is not None else None
     if snapshot and bool(snapshot.get("is_success")):

@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 
 from renderers.cross_image import build_cross_image_response
 from renderers.cross_svg import build_cross_svg_response
+from services.service_quality import mark_result, mark_delivery
 from services.cross_query_service import query_cross
 
 router = APIRouter()
@@ -30,14 +31,17 @@ async def cross_query(
     if ctx is None:
         return JSONResponse(status_code=503, content={"error": "应用上下文不可用"})
 
-    logger.info("收到跨区查询请求 name=%s region=%s", name, region_str or "")
+    logger.info("battle query received")
     try:
         payload = await query_cross(ctx, name=name, region=region_str, output_format=output_format)
+        mark_result("battle", payload)
         if output_format == "image":
+            mark_delivery("image")
             return await asyncio.to_thread(build_cross_image_response, ctx, payload)
         if output_format == "svg":
+            mark_delivery("svg")
             return build_cross_svg_response(payload)
         return payload
     except Exception as exc:
-        logger.exception("跨区查询失败 name=%s", name)
+        logger.warning("battle query failed: %s", type(exc).__name__)
         return JSONResponse(status_code=503, content={"error": str(exc)})

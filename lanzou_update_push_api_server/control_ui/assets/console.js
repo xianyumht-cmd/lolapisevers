@@ -374,7 +374,157 @@
     if (dialog?.open) dialog.close();
   }
 
+
+  let qualityPayload = null;
+  const featureNames = { battle: '战绩', shard: '合集', aram: '海符榜', lolban: '封号', dynamic: '动态查询', scammer: '查骗子', peer: '查同行', unknown: '未分类' };
+  const outcomeNames = {success: '成功', empty: '有效空结果', degraded: '降级', failed: '失败', invalid: '参数错误', cancelled: '取消', unknown: '未知', completed: '完成', shared: '共享'};
+  function qualityNumber(value, suffix = '') {
+    return value === null || value === undefined || !Number.isFinite(Number(value)) ? '—' : String(value) + suffix;
+  }
+  function qualityTime(value) {
+    return value ? new Date(Number(value) * 1000).toLocaleString() : '—';
+  }
+  function qualityOutcome(item) {
+    return Object.entries(item || {}).map(([key, value]) => (outcomeNames[key] || key) + ': ' + value).join(' · ') || '—';
+  }
+  function qualityRows(id, rows, width) {
+    const target = $(id);
+    if (!target) return;
+    target.replaceChildren();
+    if (!rows.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = width; td.className = 'empty-state'; td.textContent = '暂无真实样本';
+      tr.append(td); target.append(tr);
+      return;
+    }
+    rows.forEach(values => {
+      const tr = document.createElement('tr');
+      values.forEach(value => {
+        const td = document.createElement('td');
+        if (value instanceof Node) td.append(value);
+        else td.textContent = String(value ?? '—');
+        tr.append(td);
+      });
+      target.append(tr);
+    });
+  }
+  function qualityStack(id, values) {
+    const target = $(id);
+    target.replaceChildren();
+    (values.length ? values : ['暂无可用证据']).forEach(value => {
+      const div = document.createElement('div');
+      div.className = 'quality-stack-item';
+      div.textContent = value;
+      target.append(div);
+    });
+  }
+  function renderQuality(data) {
+    qualityPayload = data;
+    const request = data.requests || {};
+    const counts = request.outcomes || {};
+    const statusNames = {ok: '采集正常', incomplete: '采集存在缺口', stale: '采集心跳过期', unavailable: '数据不可用'};
+    setText('qualityState', (statusNames[data.state] || '未知状态') + ' · ' + qualityTime(data.from) + ' — ' + qualityTime(data.to));
+    setText('qualityRequests', data.state === 'unavailable' ? '—' : qualityNumber(request.n));
+    setText('qualityRequestsDetail', '失败 ' + qualityNumber(counts.failed || 0) + ' · 未知 ' + qualityNumber(counts.unknown || 0));
+    setText('qualitySuccess', qualityNumber(request.success_rate, '%'));
+    setText('qualitySuccessDetail', qualityOutcome(counts));
+    setText('qualityP95', qualityNumber(request.p95, ' ms'));
+    setText('qualityP95Detail', 'P50 ' + qualityNumber(request.p50, ' ms') + ' · P99 ' + qualityNumber(request.p99, ' ms'));
+    setText('qualityDegraded', data.state === 'unavailable' ? '—' : qualityNumber(counts.degraded || 0));
+    setText('qualityDegradedDetail', '数据回退或交付降级');
+    const metricRows = data.metrics || [];
+    qualityRows('qualityFeatureRows', (data.features || []).map(item => [featureNames[item.feature] || item.feature, item.n, qualityNumber(item.success_rate, '%'), qualityNumber(item.p50), qualityNumber(item.p95), qualityNumber(item.p99), qualityOutcome(item.outcomes)]), 7);
+    qualityRows('qualityMetricRows', metricRows.filter(item => ['stage','stage_error','attempts','resource','response_bytes','data_age','omitted_spans'].includes(item.metric)).map(item => {
+      const units = item.metric === 'stage' ? ' ms' : item.metric === 'data_age' ? ' s' : item.metric === 'response_bytes' ? ' B' : '';
+      const duration = item.metric === 'stage';
+      return [item.metric + ' / ' + (item.label || '总计'), item.n, qualityNumber(item.mean, units),
+        duration ? qualityNumber(item.p50, units) : '—', duration ? qualityNumber(item.p95, units) : '—',
+        duration ? qualityNumber(item.p99, units) : '—', qualityOutcome(item.outcomes)];
+    }), 7);
+    const rateLabels = {source: '数据缓存命中率', origin: '快照来源占比', image_cache: '图片缓存命中率'};
+    const rateRows = Object.entries(data.rates || {}).map(([key, item]) => [rateLabels[key] || key, qualityNumber(item.rate, '%') + ' (' + item.numerator + '/' + item.denominator + ')']);
+    qualityRows('qualitySourceRows', [...rateRows, ...metricRows.filter(item => ['source','origin','freshness','image_cache','image_assets','delivery','http','error'].includes(item.metric)).map(item => [item.metric + ' / ' + item.label, item.n])], 2);
+    qualityRows('qualityBuildRows', (data.builds || []).map(item => [item.build, item.n, qualityNumber(item.success_rate, '%'), qualityNumber(item.p50), qualityNumber(item.p95), qualityNumber(item.p99)]), 6);
+    const versionSelect = $('qualityBuild');
+    if (versionSelect.value === 'all') {
+      versionSelect.replaceChildren(new Option('全部', 'all'));
+      (data.builds || []).forEach(item => versionSelect.add(new Option(item.build.slice(0, 12), item.build)));
+    }
+    const trend = data.trend || [];
+    qualityRows('qualityTrendRows', trend.slice(-48).reverse().map(item => [qualityTime(item.bucket), item.n, item.outcomes?.failed || 0, qualityNumber(item.success_rate, '%'), qualityNumber(item.p95)]), 5);
+    const chart = $('qualityTrend');
+    chart.replaceChildren();
+    const recentTrend = trend.slice(-48);
+    const largest = Math.max(1, ...recentTrend.map(item => item.n));
+    recentTrend.forEach(item => {
+      const bar = document.createElement('div'); bar.className = 'quality-bar';
+      const failures = item.outcomes?.failed || 0;
+      bar.style.height = Math.max(3, Math.round(item.n / largest * 100)) + '%';
+      bar.title = qualityTime(item.bucket) + ' 请求 ' + item.n + ' 失败 ' + failures;
+      if (failures) bar.classList.add('quality-bar-failed');
+      chart.append(bar);
+    });
+    if (!recentTrend.length) chart.textContent = '暂无真实趋势数据';
+    const runtime = [];
+    for (const [role, item] of Object.entries(data.runtime || {})) {
+      runtime.push((role === 'api' ? '5001' : '6178') + ' · ' + (item.stale ? '过期' : '心跳正常') + ' · PID ' + item.pid + ' · ' + qualityTime(item.heartbeat_at));
+      runtime.push('版本 ' + item.build + ' · CPU ' + qualityNumber(item.cpu_percent, '%') + ' · 工作集 ' + (item.rss_bytes == null ? '—' : (item.rss_bytes / 1048576).toFixed(1) + ' MiB'));
+      runtime.push('已写入 ' + item.written + ' · 丢弃 ' + item.dropped + ' · 待写 ' + item.pending);
+      if (item.so1) runtime.push('SO1 ' + item.so1.transport + ' · 配置账号 ' + qualityNumber(item.so1.configured_accounts) + ' · 并发 ' + qualityNumber(item.so1.capacity) + ' · 执行 ' + item.so1.inflight + ' · 等待 ' + item.so1.waiting);
+    }
+    qualityStack('qualityRuntime', runtime);
+    qualityStack('qualityFindings', (data.findings || []).map(item => JSON.stringify(item)));
+    qualityRows('qualityRecentRows', (data.recent || []).map(item => {
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'button button-secondary'; button.textContent = item.request_id.slice(0, 12);
+      button.addEventListener('click', async () => {
+        try {
+          const detail = await api('/admin/service-quality/trace/' + encodeURIComponent(item.request_id));
+          setText('qualityTrace', JSON.stringify(detail, null, 2));
+        } catch (error) {
+          setText('qualityTrace', '请求明细不可用：' + error.message);
+        }
+      });
+      return [qualityTime(item.timestamp), featureNames[item.feature] || item.feature, outcomeNames[item.outcome] || item.outcome, item.http_status, qualityNumber(item.duration_ms), button];
+    }), 6);
+    renderGlobalStatus(data.state === 'ok', !data.runtime?.control?.stale && Boolean(data.runtime?.control), (data.findings || []).length);
+  }
+  async function refreshQuality() {
+    if (state.loading) return;
+    state.loading = true;
+    const button = $('refreshButton');
+    button.disabled = true;
+    const filters = ['qualityWindow', 'qualityFeature', 'qualityBuild'].map(id => $(id));
+    filters.forEach(item => { item.disabled = true; });
+    try {
+      const params = new URLSearchParams({window: $('qualityWindow').value, feature: $('qualityFeature').value, build: $('qualityBuild').value});
+      renderQuality(await api('/admin/service-quality?' + params.toString()));
+    } catch (error) {
+      qualityPayload = null;
+      setText('qualityState', '读取失败，已显示的历史数据不可作为当前状态');
+      if ((error.status === 401 || error.status === 403) && !state.authPrompted) {
+        state.authPrompted = true; openTokenDialog('管理接口要求填写 WEBUI_ADMIN_TOKEN。');
+      }
+      showToast('服务质量读取失败', 'error');
+    } finally {
+      state.loading = false; button.disabled = false;
+      filters.forEach(item => { item.disabled = false; });
+    }
+  }
+  function bindQuality() {
+    ['qualityWindow','qualityFeature','qualityBuild'].forEach(id => $(id)?.addEventListener('change', () => refreshQuality()));
+    $('qualityExport')?.addEventListener('click', () => {
+      if (!qualityPayload) { showToast('没有可导出的真实数据', 'error'); return; }
+      const url = URL.createObjectURL(new Blob([JSON.stringify(qualityPayload, null, 2)], {type: 'application/json'}));
+      const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'service-quality.json'; anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    window.setInterval(() => { if (!document.hidden) refreshQuality(); }, 30000);
+  }
+
   async function refresh() {
+    if (document.body.dataset.consoleUi === 'service-quality') return refreshQuality();
     if (state.loading) return;
     state.loading = true;
     const button = $('refreshButton');
@@ -481,6 +631,7 @@
   document.addEventListener('DOMContentLoaded', () => {
     bindNavigation();
     bindTokenDialog();
+    if (document.body.dataset.consoleUi === 'service-quality') bindQuality();
     $('refreshButton')?.addEventListener('click', () => {
       refresh().catch((error) => showToast(error.message || '状态读取失败', 'error'));
     });

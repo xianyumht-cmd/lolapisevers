@@ -195,3 +195,8 @@ Parser field rules support path extraction, exact-value mapping, defaults, strin
 - Show duration only when it is a positive numeric value within the supported 100-year bound; show an estimated unlock time only when both the start timestamp and duration are valid.
 - Keep existing `end_time` / `剩余时间` output unchanged.
 - Preserve the duration field through both Parser Center normalization and the legacy clean-payload whitelist.
+
+
+## Service quality collection
+
+Use a local SQLite WAL store and bounded nonblocking request submission rather than a new monitoring service. Retain details for seven days and minute/hour/day buckets for 30/90/365 days subject to capacity and collection failures. Quantiles are histogram upper bounds with minimum samples (P50: 1, P95: 20, P99: 100); out-of-range quantiles are unknown. Unknown business results do not count as success. Never turn health polling into additional upstream authentication or querying. Preserve the existing GroupGuard delivery protocol; add optional timing, never persist legacy client IDs embedding identities. Findings are evidence-based local candidates, not automatic deployment or provider-switch instructions.

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Any, Dict, Mapping
 
 from fastapi import APIRouter, Request
@@ -11,6 +12,7 @@ from renderers.cross_image import build_cross_image_response
 from renderers.query_text_card import build_query_text_card_response
 from renderers.shard_image import build_shard_image_response
 from routers.aram_augments import _build_cached_image_response
+from services.service_quality import bind_request, mark_result, mark_delivery, delivery_timing, measured
 from services.aram_augments_service import query_aram_augments
 from services.battle_delivery import battle_meta, format_battle_text
 from services.contact_risk_report_delivery import (
@@ -128,6 +130,7 @@ def _filename(feature: str, payload: Mapping[str, Any]) -> str:
     return f"{feature}-{safe or 'result'}.png"
 
 
+@measured("image_prepare")
 async def _render_feature_image(
     request: Request,
     feature: str,
@@ -206,6 +209,7 @@ def _identifier_parameters(parameters: Mapping[str, Any]) -> tuple[str, str]:
 @router.post("/api/v1/groupguard/query")
 async def groupguard_query(request: Request, body: Dict[str, Any]):
     server_request_id = request_id()
+    bind_request("unknown", server_request_id)
     body = body if isinstance(body, dict) else {}
     try:
         client_request_id = safe_client_request_id(body.get("request_id"))
@@ -218,6 +222,7 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
             server_request_id=server_request_id,
         )
     feature = _canonical_feature(body.get("feature"))
+    bind_request(feature, server_request_id, client_request_id)
     parameters = body.get("parameters") if isinstance(body.get("parameters"), dict) else {}
     capabilities = normalize_capabilities(body.get("capabilities"))
     preferred = normalize_preferred(body.get("preferred"))
@@ -311,6 +316,9 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
                 payload = await query_aram_augments(ctx, hero=hero)
                 text = format_aram_text(payload)
 
+        mark_result(feature, payload)
+        data_ready = time.perf_counter()
+        render_started = render_finished = None
         wants_image = (
             feature in _IMAGE_FEATURES
             and preferred in {"auto", "image"}
@@ -321,43 +329,53 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
             fallback_reason = "image_not_supported"
 
         if wants_image:
+            render_started = time.perf_counter()
             rendered = await _render_feature_image(
                 request,
                 feature,
                 payload,
                 text,
             )
+            render_finished = time.perf_counter()
             if _image_response_ok(rendered):
+                delivery_started = time.perf_counter()
                 delivery = image_delivery(
                     bytes(rendered.body),
                     mime_type=str(rendered.media_type or "image/png"),
                     filename=_filename(feature, payload),
                 )
+                mark_delivery("image")
+                meta = _meta_for_feature(feature, payload)
+                timing = delivery_timing(data_ready, delivery_started, render_started, render_finished, rendered)
+                if timing is not None:
+                    meta["timing"] = timing
                 return JSONResponse(
                     content=success_envelope(
                         feature=feature,
                         delivery=delivery,
-                        meta=_meta_for_feature(feature, payload),
+                        meta=meta,
                         client_request_id=client_request_id,
                         server_request_id=server_request_id,
                     )
                 )
             fallback_reason = "image_render_failed"
 
+        delivery_started = time.perf_counter()
         delivery = _delivery_for_text(
             text,
             capabilities,
             preferred if preferred != "image" else "auto",
         )
+        mark_delivery("forward" if delivery.get("kind") == "forward" else "text", bool(fallback_reason))
+        meta = _meta_for_feature(feature, payload, delivery_fallback=fallback_reason)
+        timing = delivery_timing(data_ready, delivery_started, render_started, render_finished)
+        if timing is not None:
+            meta["timing"] = timing
         return JSONResponse(
             content=success_envelope(
                 feature=feature,
                 delivery=delivery,
-                meta=_meta_for_feature(
-                    feature,
-                    payload,
-                    delivery_fallback=fallback_reason,
-                ),
+                meta=meta,
                 client_request_id=client_request_id,
                 server_request_id=server_request_id,
             )
@@ -374,10 +392,9 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
         status_code = int(getattr(exc, "status_code", 503) or 503)
         detail = str(getattr(exc, "detail", "") or "")
         if status_code >= 500:
-            logger.exception(
-                "groupguard delivery failed feature=%s request_id=%s",
-                feature,
-                server_request_id,
+            logger.warning(
+                "groupguard delivery failed feature=%s request_id=%s error=%s",
+                feature, server_request_id, type(exc).__name__,
             )
             detail = "查询服务暂不可用，请稍后再试"
         elif not detail:

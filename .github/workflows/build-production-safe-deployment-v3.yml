@@ -223,10 +223,10 @@ jobs:
             throw "V3 payload build-info does not attest a clean 40-character target commit."
           }
           if (
-            [int]$buildInfo.source_manifest.file_count -ne 118 -or
-            @($buildInfo.source_manifest.files).Count -ne 118
+            [int]$buildInfo.source_manifest.file_count -ne 119 -or
+            @($buildInfo.source_manifest.files).Count -ne 119
           ) {
-            throw "V3 payload build-info must contain exactly 118 runtime source entries."
+            throw "V3 payload build-info must contain exactly 119 runtime source entries."
           }
           $buildInfoManifestEntry = @(
             $manifest.files |
@@ -258,6 +258,16 @@ jobs:
           $targetParserHash = (Get-FileHash -LiteralPath $targetParserPath -Algorithm SHA256).Hash.ToLowerInvariant()
           if ("$($parserEntry.sha256)".ToLowerInvariant() -ne $targetParserHash) {
             throw "V3 build-info api_parser_center.py hash does not match the immutable target source."
+          }
+
+          $qualityEntry = @($buildInfo.source_manifest.files | Where-Object { "$($_.path)" -eq "services/service_quality.py" }) | Select-Object -First 1
+          $targetQualityPath = Join-Path $pwd "candidate-v3\services\service_quality.py"
+          if (-not $qualityEntry -or -not (Test-Path -LiteralPath $targetQualityPath -PathType Leaf)) {
+            throw "V3 build-info does not include the target services/service_quality.py."
+          }
+          $targetQualityHash = (Get-FileHash -LiteralPath $targetQualityPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ("$($qualityEntry.sha256)".ToLowerInvariant() -ne $targetQualityHash) {
+            throw "V3 build-info service_quality.py hash does not match the immutable target source."
           }
 
           foreach ($flag in @(

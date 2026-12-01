@@ -61,6 +61,7 @@ def _sidebar(active: str) -> str:
     <details open>
       <summary>系统管理</summary>
       {_nav_link('/?tab=mainconfig', '主接口配置', '配置')}
+      {_nav_link('/service-quality', '服务质量', '质量', active=active == 'service-quality')}
       {_nav_link('/logs', '运行日志', '日志')}
       {_nav_link('/diagnostics', '诊断与修复', '诊断')}
       {_nav_link('/system', '安全与回滚', '安全')}

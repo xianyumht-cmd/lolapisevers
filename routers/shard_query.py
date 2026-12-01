@@ -5,6 +5,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 
 from renderers.shard_image import build_shard_image_response
+from services.service_quality import mark_result, mark_delivery
 from services.shard_service import query_shard
 
 router = APIRouter()
@@ -26,12 +27,14 @@ async def shard_query(
         return JSONResponse(status_code=503, content={"error": "应用上下文不可用"})
     try:
         payload = await query_shard(ctx, hero=hero)
+        mark_result("shard", payload)
         if output_format == "image":
+            mark_delivery("image")
             return await asyncio.to_thread(build_shard_image_response, ctx, payload)
         return payload
     except Exception as exc:
         status_code = getattr(exc, "status_code", 503)
         detail = getattr(exc, "detail", str(exc))
         if status_code >= 500:
-            logger.exception("合集查询失败 hero=%s", hero)
+            logger.warning("shard query failed: %s", type(exc).__name__)
         return JSONResponse(status_code=status_code, content={"error": detail})

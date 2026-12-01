@@ -14,6 +14,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 from urllib.parse import urlparse
 
 from cache import TTLCache
+from services.service_quality import measured, provider_attempt
 from services.api_parser_center import (
     enabled_providers,
     execute_request,
@@ -671,6 +672,7 @@ class LolBanService:
             cached, ttl = cache.get_with_remaining_ttl(key)
             if isinstance(cached, dict):
                 result = copy.deepcopy(cached)
+                result["cache_origin"] = "live"
                 result["source"] = "cache"
                 result["cache_expires_in"] = ttl
                 result["stale_age_seconds"] = 0
@@ -749,10 +751,11 @@ class LolBanService:
                 return cached
 
             attempts: List[Dict[str, Any]] = []
-            for provider in self.providers:
+            for provider_index, provider in enumerate(self.providers, 1):
                 started = time.monotonic()
                 try:
                     payload = provider.query(qq)
+                    provider_attempt(provider_index, (time.monotonic() - started) * 1000, True)
                     attempts.append(
                         {
                             "provider": provider.name,
@@ -767,6 +770,7 @@ class LolBanService:
                         attempts,
                     )
                 except Exception as exc:
+                    provider_attempt(provider_index, (time.monotonic() - started) * 1000, False, exc)
                     attempts.append(
                         {
                             "provider": provider.name,
@@ -791,6 +795,7 @@ class LolBanService:
             ) or "providers_not_configured"
             raise RuntimeError(f"lolban providers unavailable ({summary})")
 
+    @measured("query_data")
     async def get_result(self, qq: str) -> Tuple[Dict[str, Any], str, int]:
         cached = self._fresh_result(qq)
         if cached is not None:

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, Mapping, MutableMapping, Optional
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from services.service_quality import measured
 from services.provider_http_transport import ProviderHttpTransport
 
 
@@ -474,6 +475,7 @@ def render_template(template: str, fields: Mapping[str, Any], records: Iterable[
     return _replace_placeholders(expanded, fields).strip()
 
 
+@measured("parse")
 def parse_response(
     provider: Mapping[str, Any],
     payload: Any,

@@ -4,6 +4,7 @@ from typing import Any, Dict
 from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 
+from services.service_quality import mark_result, mark_delivery
 from services.lolban_runtime import get_lolban_service
 from services.lolban_service import apply_compat_payload, format_lolban_text, valid_qq
 
@@ -38,9 +39,12 @@ async def lolban(
     if not valid_qq(qq):
         return _error("请输入有效的QQ号（5-11位数字）", output, 400)
     try:
-        payload, source, _ = await get_lolban_service().get_result(qq)
-        logger.info("lolban query qq=%s status=%s source=%s compat=%s", qq, payload.get("data", {}).get("status"), source, compat)
+        payload, _source, _ = await get_lolban_service().get_result(qq)
+        mark_result("lolban", payload)
+        if output == "text":
+            mark_delivery("text")
+        logger.info("lolban query completed")
         return _response(payload, output, compat)
     except Exception as exc:
-        logger.warning("lolban query failed qq=%s error=%s", qq, exc)
+        logger.warning("lolban query failed: %s", type(exc).__name__)
         return _error("查询失败：接口繁忙，请稍后再试", output, 503)

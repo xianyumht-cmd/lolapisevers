@@ -8,6 +8,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from services.image_asset_store import get_image_asset_sync_manager
+from services.service_quality import read_summary, read_trace
 
 from . import management, parser_center_admin
 from .config import sanitized_config
@@ -21,6 +22,7 @@ from .control_ui import (
     render_lol_patch_page,
     render_main_config_page,
     render_overview_page,
+    render_service_quality_page,
     render_system_page,
     render_target_file_watch_page,
     render_targets_page,
@@ -181,6 +183,25 @@ def install_control_extensions(app: FastAPI, service) -> None:
     @app.get("/diagnostics", response_class=HTMLResponse, include_in_schema=False)
     async def diagnostics_page() -> str:
         return render_diagnostics_page()
+
+    @app.get("/service-quality", response_class=HTMLResponse, include_in_schema=False)
+    async def service_quality_page() -> str:
+        return render_service_quality_page()
+
+    @app.get("/admin/service-quality")
+    async def admin_service_quality(window: str = Query("24h"), feature: str = Query("all"),
+                                    build: str = Query("all")) -> dict[str, Any]:
+        try:
+            return await asyncio.to_thread(read_summary, window, feature, build)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="invalid quality filter") from None
+
+    @app.get("/admin/service-quality/trace/{request_id}")
+    async def admin_service_quality_trace(request_id: str) -> dict[str, Any]:
+        result = await asyncio.to_thread(read_trace, request_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail="quality trace not available")
+        return result
 
     @app.get("/system", response_class=HTMLResponse, include_in_schema=False)
     async def system_page() -> str:

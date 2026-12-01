@@ -14,6 +14,7 @@ from renderers.image_utils import (
     load_image_font,
     prefetch_image_urls,
 )
+from services.service_quality import measured
 from services.aram_augments_service import rarity_label
 from utils.formatters import pct
 
@@ -139,6 +140,7 @@ def _collect_asset_urls(
     return urls
 
 
+@measured("render", image=True)
 def build_aram_augment_image_response(ctx: Any, payload: Dict[str, Any]) -> Response:
     try:
         from PIL import Image, ImageDraw, ImageOps
