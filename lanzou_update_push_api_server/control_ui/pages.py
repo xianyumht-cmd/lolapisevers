@@ -184,3 +184,38 @@ def render_service_quality_page() -> str:
 '''
     return render_console_shell(active="service-quality", title="服务质量",
                                 content=content, body_marker="service-quality")
+
+def render_storage_governance_page() -> str:
+    content = """
+<section class="page-header">
+  <div><p class="eyebrow">本地运维 · 数据生命周期</p><h1>存储治理</h1>
+  <p>后台定期采集，刷新不触发扫描、删除、上游访问或 MySQL 全局变更。</p></div>
+  <button class="button button-primary" id="refreshButton" type="button"><span>刷新状态</span></button>
+</section>
+<section class="metric-grid">
+  <article class="metric-card"><div><span>项目所在卷可用空间</span><strong id="storageFree">—</strong></div></article>
+  <article class="metric-card"><div><span>MySQL 快照分配空间（估算）</span><strong id="storageSnapshot">—</strong></div></article>
+  <article class="metric-card"><div><span>MySQL binlog</span><strong id="storageBinlog">—</strong></div></article>
+  <article class="metric-card"><div><span>采集状态</span><strong id="storageState">读取中</strong></div></article>
+</section>
+<section class="dashboard-grid">
+  <article class="panel panel-span-2">
+    <header class="panel-header"><div><h2>存储资产</h2><p>不完整扫描仅显示已见下限；目录大小不等于物理磁盘占用。</p></div></header>
+    <div class="table-wrap"><table><thead><tr><th>资产</th><th>已见字节</th><th>文件数</th><th>所在卷剩余</th><th>扫描</th></tr></thead><tbody id="storageRows"></tbody></table></div>
+  </article>
+  <article class="panel">
+    <header class="panel-header"><div><h2>生命周期策略</h2><p>当前运行策略，非可编辑配置。</p></div></header>
+    <pre id="storagePolicy" class="quality-trace"></pre>
+  </article>
+  <article class="panel">
+    <header class="panel-header"><div><h2>快照回收与数据库诊断</h2><p>仅缓存自动回收；binlog 及物理压缩由管理员评估。</p></div></header>
+    <pre id="storageReap" class="quality-trace"></pre>
+  </article>
+  <article class="panel panel-span-2">
+    <header class="panel-header"><div><h2>近七天每小时观测</h2><p>缺少样本不补零；以字节观测变化而非假定可回收空间。</p></div></header>
+    <div class="table-wrap"><table><thead><tr><th>时间</th><th>项目卷剩余</th><th>快照数据分配</th><th>binlog</th></tr></thead><tbody id="storageHistory"></tbody></table></div>
+  </article>
+</section>
+"""
+    return render_console_shell(active="storage-governance", title="存储治理",
+                                content=content, body_marker="storage-governance")
