@@ -550,6 +550,12 @@ def _sha256(path: Path) -> str:
 
 
 def _safe_extract(zip_path: Path, destination: Path) -> None:
+    from services.storage_governance import enough_update_space
+
+    with zipfile.ZipFile(zip_path) as archive:
+        required = sum(info.file_size for info in archive.infolist())
+    if not enough_update_space(destination.parent, required):
+        raise ReleaseUpdateError("更新目录剩余空间不足，未开始解压")
     if destination.exists():
         shutil.rmtree(destination)
     destination.mkdir(parents=True, exist_ok=True)

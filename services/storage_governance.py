@@ -4,12 +4,14 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import stat
 import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
+from logging.handlers import RotatingFileHandler
 
 ROOT = Path(__file__).resolve().parents[1]
 MIB = 1024 * 1024
@@ -20,6 +22,9 @@ SNAPSHOT_MAX_ROWS = 2048
 SNAPSHOT_MAX_BYTES = 256 * 1024
 SNAPSHOT_DELETE_BATCH = 500
 SNAPSHOT_REAP_INTERVAL = 3600
+IMAGE_CACHE_BUDGET = 512 * MIB
+LOG_MAX_BYTES = 10 * MIB
+LOG_BACKUPS = 3
 STATUS_PATH = ROOT / "data" / "storage-governance.json"
 LOG = logging.getLogger(__name__)
 
@@ -64,7 +69,9 @@ def policy() -> dict:
             "snapshot_batch": SNAPSHOT_DELETE_BATCH,
             "snapshot_interval_seconds": SNAPSHOT_REAP_INTERVAL,
             "minimum_free_bytes": 2 * GIB,
-            "minimum_free_percent": 5}
+            "minimum_free_percent": 5,
+            "image_cache_budget_bytes": IMAGE_CACHE_BUDGET,
+            "log_max_bytes": LOG_MAX_BYTES, "log_backups": LOG_BACKUPS}
 
 def _reparse(info) -> bool:
     return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & 1024)
@@ -114,6 +121,85 @@ def directory_usage(path: Path, *, limit=50000, seconds=2.0) -> dict:
     except OSError:
         complete = False
     return {"bytes": total, "files": files, "complete": complete}
+
+
+def enough_update_space(path: Path, required: int) -> bool:
+    volume = disk_state(path)
+    return volume["state"] == "ok" and volume["free"] >= volume["reserve"] + max(0, required)
+
+
+def configure_runtime_logging(role: str) -> None:
+    """Only entrypoints call this; preserve the legacy stderr fallback on failure."""
+    if role not in {"main_api", "lanzou_monitor"}:
+        raise ValueError("invalid logging role")
+    try:
+        path = ROOT / "logs" / (role + ".runtime.log")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handler = RotatingFileHandler(path, maxBytes=LOG_MAX_BYTES,
+                                      backupCount=LOG_BACKUPS, encoding="utf-8")
+        logging.basicConfig(level=logging.INFO, force=True, handlers=[handler],
+                            format="%(asctime)s [%(levelname)s] %(name)s - %(message)s")
+    except OSError:
+        logging.basicConfig(level=logging.INFO)
+        LOG.warning("runtime log rotation unavailable")
+
+
+def reap_obsolete_parts(home: Path, current: Path, now=None) -> dict:
+    """Only the updater owner calls this before downloading a verified target."""
+    now = time.time() if now is None else now
+    removed = reclaimed = 0
+    try:
+        for folder in home.iterdir():
+            if removed >= 20:
+                break
+            match = re.fullmatch(r"release-[0-9]+-([0-9a-f]{12})", folder.name)
+            if not match or folder == current:
+                continue
+            info = folder.lstat()
+            if _reparse(info) or not stat.S_ISDIR(info.st_mode):
+                continue
+            part = folder / ("LOLDataSystem-full-bug-repair-safe-deploy-" +
+                             match.group(1) + "-py311-py314-winps51-v3.zip.part")
+            try:
+                item = part.lstat()
+                if (_reparse(item) or not stat.S_ISREG(item.st_mode)
+                        or now - item.st_mtime < 14 * 86400):
+                    continue
+                part.unlink()
+                removed += 1
+                reclaimed += item.st_size
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return {"files": removed, "bytes": reclaimed}
+
+
+def reap_snapshot_quarantine(root: Path, now=None) -> dict:
+    """Retain normal snapshots, metadata and incompatible schema files."""
+    now = time.time() if now is None else now
+    removed = reclaimed = 0
+    try:
+        if _reparse(root.lstat()):
+            return {"files": 0, "bytes": 0}
+        for path in root.iterdir():
+            if removed >= 100:
+                break
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\.bad\.[0-9]{8}T[0-9]{12}Z\.json", path.name):
+                continue
+            try:
+                item = path.lstat()
+                if (_reparse(item) or not stat.S_ISREG(item.st_mode)
+                        or now - item.st_mtime < 14 * 86400):
+                    continue
+                path.unlink()
+                removed += 1
+                reclaimed += item.st_size
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return {"files": removed, "bytes": reclaimed}
 
 
 def update_home() -> Path:
@@ -210,6 +296,8 @@ class StorageWorker:
                     300 if self.last_reap.get("backlog") else SNAPSHOT_REAP_INTERVAL)
             snapshot = self._read(db.snapshot_storage_status)
             binlog = self._read(db.binlog_storage_status)
+        image_reap = self._read(self.context.image_asset_cache.store.reap)
+        quarantine = self._read(lambda: reap_snapshot_quarantine(self.context.upstream_snapshot_store.root))
         assets = inventory()
         point = {"hour": now // 3600 * 3600,
                  "project_volume_free": disk_state(ROOT)["free"],
@@ -218,7 +306,8 @@ class StorageWorker:
                  "binlog_bytes": binlog.get("bytes")}
         self.history = [item for item in self.history if item["hour"] != point["hour"]][-167:] + [point]
         return {"timestamp": now, "assets": assets, "snapshot": snapshot, "binlog": binlog,
-                "last_reap": self.last_reap, "history": self.history,
+                "last_reap": self.last_reap, "image_reap": image_reap, "quarantine_reap": quarantine,
+                "history": self.history,
                 "project_volume": disk_state(ROOT)}
 
     def _run(self):

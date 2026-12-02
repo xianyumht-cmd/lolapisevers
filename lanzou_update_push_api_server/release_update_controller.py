@@ -12,6 +12,7 @@ from typing import Any
 import requests
 
 from core.build_info import load_build_info
+from services.storage_governance import enough_update_space, reap_obsolete_parts
 
 from . import release_updater as core
 
@@ -699,6 +700,7 @@ def _run_update() -> dict[str, Any]:
     staging.mkdir(parents=True, exist_ok=True)
     zip_path = staging / zip_name
     part_path = zip_path.with_suffix(zip_path.suffix + ".part")
+    reap_obsolete_parts(core._UPDATE_HOME, staging)
 
     if _RESET_EVENT.is_set():
         _RESET_EVENT.clear()
@@ -734,6 +736,9 @@ def _run_update() -> dict[str, Any]:
             progress_percent=100.0,
         )
     else:
+        partial_bytes = part_path.stat().st_size if part_path.is_file() else 0
+        if not enough_update_space(staging, max(0, expected_bytes - partial_bytes)):
+            raise ReleaseUpdateError("更新目录剩余空间不足，保留现有部署包及断点")
         zip_path.unlink(missing_ok=True)
         download_source, download_errors = _controlled_download_zip(
             zip_asset,

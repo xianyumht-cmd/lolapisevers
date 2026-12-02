@@ -26,9 +26,9 @@ def log_files() -> dict[str, Path]:
             LOGS_DIR / "service.stderr.log",
         ),
         "main_stdout": LOGS_DIR / "main_api.stdout.log",
-        "main_stderr": LOGS_DIR / "main_api.stderr.log",
+        "main_stderr": _pick_existing(LOGS_DIR / "main_api.runtime.log", LOGS_DIR / "main_api.stderr.log"),
         "lanzou_stdout": LOGS_DIR / "lanzou_monitor.stdout.log",
-        "lanzou_stderr": LOGS_DIR / "lanzou_monitor.stderr.log",
+        "lanzou_stderr": _pick_existing(LOGS_DIR / "lanzou_monitor.runtime.log", LOGS_DIR / "lanzou_monitor.stderr.log"),
         "keepalive": LOGS_DIR / "keepalive.log",
         "server": LOGS_DIR / "server.log",
     }
