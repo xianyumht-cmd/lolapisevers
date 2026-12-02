@@ -162,6 +162,29 @@ class AramRichRendererTests(unittest.TestCase):
                 self.assertNotIn("opgg", "".join(rendered_text).lower().replace(".", ""))
                 self.assertEqual(payload["provider"], "OP.GG")
 
+    def test_legacy_image_hides_provider_label(self):
+        from renderers.aram_augments_image import build_aram_augment_image_response as legacy_render
+
+        ctx = SimpleNamespace(image_asset_cache=None, aram_augment_cache=None)
+        payload = {"hero": {"alias": "Ezreal", "name": "伊泽瑞尔"},
+                   "rows": [], "provider": "OP.GG"}
+        original_text = ImageDraw.ImageDraw.text
+        rendered_text = []
+
+        def capture(draw, xy, value, *args, **kwargs):
+            rendered_text.append(str(value))
+            return original_text(draw, xy, value, *args, **kwargs)
+
+        with (
+            patch("renderers.aram_augments_image.prefetch_image_urls", return_value={}),
+            patch.object(ImageDraw.ImageDraw, "text", capture),
+        ):
+            response = legacy_render(ctx, payload)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.media_type, "image/png")
+        self.assertIn("海克斯", rendered_text)
+        self.assertNotIn("opgg", "".join(rendered_text).lower().replace(".", ""))
+
     def test_image_cache_identity_includes_visible_status(self):
         from routers.aram_augments import _aram_image_cache_key
 

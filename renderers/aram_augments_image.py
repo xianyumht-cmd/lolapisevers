@@ -175,7 +175,7 @@ def build_aram_augment_image_response(ctx: AppContext, payload: Dict[str, Any]) 
 
         metrics_x = width - outer - 284
         draw_metric_pill(metrics_x, outer + 28, "榜单", f"TOP {len(rows)}", cyan)
-        draw_metric_pill(metrics_x + 138, outer + 28, "数据源", "OP.GG", green)
+        draw_metric_pill(metrics_x + 138, outer + 28, "模式", "海克斯", green)
         draw_metric_pill(metrics_x, outer + 86, "缓存", f"{payload.get('cache_expires_in') or '-'}s", gold)
         draw_metric_pill(metrics_x + 138, outer + 86, "收录", str(payload.get("total") or len(rows)), purple)
 
