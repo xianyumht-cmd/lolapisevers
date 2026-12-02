@@ -16,6 +16,8 @@ from typing import Any
 import requests
 
 from core.build_info import load_build_info
+from core.storage_paths import (update_home, update_control_home, update_roots,
+                                select_staging, validate_staging_home)
 
 
 REPOSITORY = "xianyumht-cmd/lolapisevers"
@@ -41,16 +43,10 @@ _DEFAULT_RELEASE_MIRRORS = (
 _ACTIVE_UPDATE_STATUSES = {"running", "downloading", "verifying", "extracting", "scheduling"}
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-_UPDATE_HOME = Path(
-    os.getenv("LOLAPI_UPDATE_HOME")
-    or (
-        Path(os.getenv("PROGRAMDATA") or PROJECT_ROOT.parent)
-        / "LOLDataSystem"
-        / "updates"
-    )
-).resolve()
-_TOKEN_PATH = _UPDATE_HOME / "github-release-token.txt"
-_STATE_PATH = _UPDATE_HOME / "update-state.json"
+_UPDATE_HOME = update_home()
+_CONTROL_HOME = update_control_home()
+_TOKEN_PATH = _CONTROL_HOME / "github-release-token.txt"
+_STATE_PATH = _CONTROL_HOME / "update-state.json"
 
 
 class ReleaseUpdateError(RuntimeError):
@@ -62,7 +58,31 @@ def _utc_now() -> str:
 
 
 def _ensure_home() -> None:
-    _UPDATE_HOME.mkdir(parents=True, exist_ok=True)
+    _STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+
+def staging_roots() -> tuple[Path, ...]:
+    return update_roots(_UPDATE_HOME, _STATE_PATH.parent)
+
+
+def _release_staging(release_id: str, target: str, zip_name: str, *, reset=False) -> Path:
+    try:
+        return select_staging(_UPDATE_HOME, _STATE_PATH.parent, release_id, target, zip_name, reset=reset)
+    except ValueError as exc:
+        raise ReleaseUpdateError(str(exc)) from exc
+
+
+def _prepare_staging(staging: Path) -> None:
+    # The scheduled deployer executes with SYSTEM privileges. Do not allow
+    # arbitrary reparse paths to redirect the verified staging tree.
+    try:
+        validate_staging_home(staging.parent)
+        if staging.resolve() != staging.parent.resolve() / staging.name:
+            raise ValueError("redirected release staging")
+        staging.mkdir(parents=True, exist_ok=True)
+    except (OSError, ValueError) as exc:
+        raise ReleaseUpdateError("更新暂存目录不可用或不安全") from exc
+
 
 
 def _read_token() -> str:
@@ -77,7 +97,7 @@ def _read_token() -> str:
 
 def save_release_token(token: str) -> dict[str, Any]:
     value = str(token or "").strip()
-    _ensure_home()
+    _TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
     if not value:
         _TOKEN_PATH.unlink(missing_ok=True)
         env_configured = bool(os.getenv("LOLAPI_UPDATE_GITHUB_TOKEN"))
@@ -663,6 +683,8 @@ def release_update_status() -> dict[str, Any]:
         if os.getenv("LOLAPI_UPDATE_GITHUB_TOKEN")
         else ("file" if _TOKEN_PATH.exists() else "none"),
         "platform_supported": os.name == "nt",
+        "update_home": str(_UPDATE_HOME),
+        "update_control_home": str(_STATE_PATH.parent),
         "update_state": state,
         "mirrors": [label for label, _prefix in _mirror_prefixes()],
     }
@@ -766,8 +788,8 @@ def start_release_update() -> dict[str, Any]:
             }
 
         release_id = str(release.get("id") or int(time.time()))
-        staging = _UPDATE_HOME / f"release-{release_id}-{target[:12]}"
-        staging.mkdir(parents=True, exist_ok=True)
+        staging = _release_staging(release_id, target, zip_name)
+        _prepare_staging(staging)
         zip_path = staging / zip_name
 
         download_source = "local-cache"

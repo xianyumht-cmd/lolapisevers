@@ -456,6 +456,9 @@ class Database:
                 )
                 result = cur.fetchone() or {}
                 result["volume"] = self._snapshot_volume(cur)
+                cur.execute("SELECT @@datadir AS datadir")
+                result["data_directory"] = (cur.fetchone() or {}).get("datadir")
+                result["database"] = self.database
                 return result
 
     def binlog_storage_status(self) -> dict:
@@ -464,7 +467,7 @@ class Database:
         with self._connection(timeout=3) as conn:
             with conn.cursor() as cur:
                 cur.execute("SHOW VARIABLES WHERE Variable_name IN "
-                            "('version','log_bin','binlog_expire_logs_seconds','expire_logs_days')")
+                            "('version','log_bin','binlog_expire_logs_seconds','expire_logs_days','log_bin_basename')")
                 result["variables"] = {row["Variable_name"]: row["Value"] for row in cur.fetchall()}
                 try:
                     cur.execute("SHOW BINARY LOGS")

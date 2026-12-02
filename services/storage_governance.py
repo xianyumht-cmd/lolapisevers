@@ -13,6 +13,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from logging.handlers import RotatingFileHandler
 
+from core.storage_paths import asset_paths, layout_summary, update_home, update_control_home
+
 ROOT = Path(__file__).resolve().parents[1]
 MIB = 1024 * 1024
 GIB = 1024 * MIB
@@ -202,27 +204,21 @@ def reap_snapshot_quarantine(root: Path, now=None) -> dict:
     return {"files": removed, "bytes": reclaimed}
 
 
-def update_home() -> Path:
-    return Path(os.getenv("LOLAPI_UPDATE_HOME") or
-                (Path(os.getenv("PROGRAMDATA") or ROOT.parent) / "LOLDataSystem" / "updates")).resolve()
-
-
 def inventory() -> dict:
-    risk = Path(os.getenv("CONTACT_RISK_DB_PATH") or ROOT / "data" / "contact_risk.db")
-    quality = ROOT / "data" / "service-quality.db"
-    paths = {
-        "image_cache": Path(os.getenv("IMAGE_ASSET_CACHE_DIR") or ROOT / "data" / "image-cache"),
-        "upstream_snapshots": Path(os.getenv("UPSTREAM_SNAPSHOT_DIR") or ROOT / "data" / "upstream_snapshots"),
-        "logs": ROOT / "logs",
-        "updates": update_home(),
-        "deployment_backups": ROOT.parent / (ROOT.name + ".deploy-backups"),
-        "diagnostics": ROOT / "diagnostics",
-    }
-    result = {key: {**directory_usage(path), "volume": disk_state(path)}
-              for key, path in paths.items()}
-    for label, path in (("service_quality", quality), ("contact_risk", risk)):
-        items = [directory_usage(Path(str(path) + suffix)) for suffix in ("", "-wal", "-shm")]
-        result[label] = {"bytes": sum(x["bytes"] for x in items),
+    paths = asset_paths()
+    # The monitor's JSON configuration can override state_path as well as env.
+    from lanzou_update_push_api_server.config import load_config
+    try:
+        paths["monitor_state"] = load_config().state_path
+    except (OSError, ValueError, TypeError):
+        pass
+    if update_control_home() != update_home():
+        paths["legacy_updates"] = update_control_home()
+    result = {}
+    for label, path in paths.items():
+        suffixes = ("", "-wal", "-shm") if label in {"service_quality", "contact_risk"} else ("",)
+        items = [directory_usage(Path(str(path) + suffix)) for suffix in suffixes]
+        result[label] = {"path": str(path), "bytes": sum(x["bytes"] for x in items),
                          "files": sum(x["files"] for x in items),
                          "complete": all(x["complete"] for x in items),
                          "volume": disk_state(path)}
@@ -241,9 +237,10 @@ def read_status(path=None) -> dict:
         state["age_seconds"] = age
         state["state"] = "stale" if age > 900 else "ok"
         state["policy"] = policy()
+        state["layout"] = layout_summary()
         return state
     except (OSError, ValueError, TypeError, KeyError):
-        return {"state": "unavailable", "policy": policy()}
+        return {"state": "unavailable", "policy": policy(), "layout": layout_summary()}
 
 
 def _write_status(path: Path, state: dict) -> None:
@@ -306,7 +303,7 @@ class StorageWorker:
                  "snapshot_data_bytes": snapshot.get("data_bytes"),
                  "binlog_bytes": binlog.get("bytes")}
         self.history = [item for item in self.history if item["hour"] != point["hour"]][-167:] + [point]
-        return {"timestamp": now, "build": self.build, "assets": assets, "snapshot": snapshot, "binlog": binlog,
+        return {"timestamp": now, "build": self.build, "layout": layout_summary(), "assets": assets, "snapshot": snapshot, "binlog": binlog,
                 "last_reap": self.last_reap, "image_reap": image_reap, "quarantine_reap": quarantine,
                 "history": self.history,
                 "project_volume": disk_state(ROOT)}

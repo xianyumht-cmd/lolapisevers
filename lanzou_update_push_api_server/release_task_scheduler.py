@@ -160,7 +160,8 @@ def _deployment_dir_for_pid(pid: int) -> Path | None:
     if wanted <= 0:
         return None
     try:
-        candidates = list(core._UPDATE_HOME.glob(f"release-*/{_PID_FILE}"))
+        candidates = [path for root in core.staging_roots()
+                      for path in root.glob(f"release-*/{_PID_FILE}")]
     except OSError:
         return None
     for pid_file in candidates:
@@ -200,8 +201,7 @@ def _is_verified_helper_command(command: Any) -> tuple[bool, Path | None]:
         return False, None
     try:
         helper_resolved = helper.resolve()
-        update_home = core._UPDATE_HOME.resolve()
-        if not helper_resolved.is_relative_to(update_home):
+        if not any(helper_resolved.is_relative_to(root) for root in core.staging_roots()):
             return False, None
     except (OSError, RuntimeError, ValueError):
         return False, None
