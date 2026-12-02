@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from renderers.aram_augments_rich_image import (
     ARAM_IMAGE_ASSET_BUDGET_SECONDS,
@@ -126,6 +126,74 @@ class AramRichRendererTests(unittest.TestCase):
         self.assertEqual(kwargs["max_workers"], 12)
         self.assertEqual(kwargs["overall_timeout"], ARAM_IMAGE_ASSET_BUDGET_SECONDS)
         self.assertLessEqual(kwargs["timeout"], 1.0)
+
+    def test_image_hides_provider_labels_and_preserves_freshness(self):
+        ctx = SimpleNamespace(image_asset_cache=None, aram_augment_cache=None)
+        original_text = ImageDraw.ImageDraw.text
+        for source, stale, build_status, expected_state, expected_build in (
+            ("opgg", False, "ok", "实时数据", "实时出装"),
+            ("cache", False, "", "缓存数据", "出装数据"),
+            ("snapshot", True, "snapshot", "历史快照", "出装快照"),
+            ("stale", True, "unavailable", "历史快照", "出装数据暂缺"),
+        ):
+            with self.subTest(source=source, build_status=build_status):
+                payload = {
+                    "hero": {"alias": "Ezreal", "name": "伊泽瑞尔"},
+                    "rows": [], "source": source, "provider": "OP.GG",
+                    "updated_at": "2026-12-02 12:00:00", "stale": stale,
+                    "item_builds": [], "timing": {"build_status": build_status},
+                }
+                rendered_text = []
+
+                def capture(draw, xy, value, *args, **kwargs):
+                    rendered_text.append(str(value))
+                    return original_text(draw, xy, value, *args, **kwargs)
+
+                with (
+                    patch("renderers.aram_augments_rich_image.prefetch_image_urls", return_value={}),
+                    patch.object(ImageDraw.ImageDraw, "text", capture),
+                ):
+                    response = build_aram_augment_image_response(ctx, payload)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.media_type, "image/png")
+                self.assertIn(expected_state, rendered_text)
+                self.assertIn(expected_build, rendered_text)
+                self.assertTrue(any("2026-12-02 12:00:00" in value for value in rendered_text))
+                self.assertNotIn("opgg", "".join(rendered_text).lower().replace(".", ""))
+                self.assertEqual(payload["provider"], "OP.GG")
+
+    def test_legacy_image_hides_provider_label(self):
+        from renderers.aram_augments_image import build_aram_augment_image_response as legacy_render
+
+        ctx = SimpleNamespace(image_asset_cache=None, aram_augment_cache=None)
+        payload = {"hero": {"alias": "Ezreal", "name": "伊泽瑞尔"},
+                   "rows": [], "provider": "OP.GG"}
+        original_text = ImageDraw.ImageDraw.text
+        rendered_text = []
+
+        def capture(draw, xy, value, *args, **kwargs):
+            rendered_text.append(str(value))
+            return original_text(draw, xy, value, *args, **kwargs)
+
+        with (
+            patch("renderers.aram_augments_image.prefetch_image_urls", return_value={}),
+            patch.object(ImageDraw.ImageDraw, "text", capture),
+        ):
+            response = legacy_render(ctx, payload)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.media_type, "image/png")
+        self.assertIn("海克斯", rendered_text)
+        self.assertNotIn("opgg", "".join(rendered_text).lower().replace(".", ""))
+
+    def test_image_cache_identity_includes_visible_status(self):
+        from routers.aram_augments import _aram_image_cache_key
+
+        payload = {"hero": {"alias": "Ezreal"}, "source": "opgg",
+                   "updated_at": "2026-12-02 12:00:00", "timing": {"build_status": "ok"}}
+        live = _aram_image_cache_key(payload)
+        self.assertNotEqual(live, _aram_image_cache_key({**payload, "source": "snapshot", "stale": True}))
+        self.assertNotEqual(live, _aram_image_cache_key({**payload, "timing": {"build_status": "snapshot"}}))
+        self.assertNotEqual(live, _aram_image_cache_key({**payload, "updated_at": "2026-12-02 12:01:00"}))
 
     def test_opgg_augment_parser_preserves_rank_id_sample_and_clean_description(self):
         item = {
