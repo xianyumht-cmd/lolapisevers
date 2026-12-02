@@ -104,10 +104,10 @@ def _build_status_text(payload: Dict[str, Any]) -> str:
         age = int(timing.get("optional_snapshot_age_seconds") or 0)
         return f"出装快照 {age // 60}m" if age else "出装快照"
     if status == "ok":
-        return "OP.GG 实时出装"
+        return "实时出装"
     if status in {"empty", "unavailable"}:
         return "出装数据暂缺"
-    return "OP.GG 出装"
+    return "出装数据"
 
 
 def _collect_asset_urls(
@@ -292,12 +292,20 @@ def build_aram_augment_image_response(ctx: Any, payload: Dict[str, Any]) -> Resp
             font=small_font,
         )
         updated = str(payload.get("updated_at") or "-")
-        source = str(payload.get("source") or payload.get("provider") or "opgg").upper()
-        draw.text((title_x, outer + 97), fit_text(draw, f"{source} · {updated}", tiny_font, 470), fill=(122, 139, 164), font=tiny_font)
+        source = str(payload.get("source") or "").strip().lower()
+        if payload.get("stale") or source in {"stale", "snapshot"}:
+            data_status = "历史快照"
+        elif source == "cache":
+            data_status = "缓存数据"
+        elif source in {"live", "opgg"}:
+            data_status = "实时数据"
+        else:
+            data_status = "统计数据"
+        draw.text((title_x, outer + 97), fit_text(draw, f"更新：{updated}", tiny_font, 470), fill=(122, 139, 164), font=tiny_font)
 
         metric_x = width - outer - 204
         draw_metric(metric_x, outer + 20, "榜单", f"TOP {len(rows)}", cyan)
-        draw_metric(metric_x + 102, outer + 20, "来源", source, green)
+        draw_metric(metric_x + 102, outer + 20, "状态", data_status, green)
         draw_metric(metric_x, outer + 62, "品质", str(len(grouped)), purple)
         draw_metric(metric_x + 102, outer + 62, "缓存", f"{payload.get('cache_expires_in') or '-'}s", gold)
 

@@ -134,3 +134,7 @@ Owner-reported incident at 2026-12-02 08:10 UTC+8: 3.2 GB storage growth; actual
 ## LAPI-DLM-002 (Issue #125)
 
 The new deployment storage layout consolidates future update ZIP/extraction, candidate worktrees and deployment backups in a sibling <project>-data directory on the project volume by default. Existing data/ SQLite, snapshots, logs, monitor state/config and SO1 session paths are deliberately unchanged for rollback compatibility. Existing ProgramData updater control state/token and historical payloads remain; same-target legacy cache may be reused without moving it. 6178 reports resolved paths, including MySQL datadir and binlog base name when available. V3 source count is 121. Physical migration of existing business data/MySQL and deletion of historical artifacts remain separate owner-authorized work; production acceptance is unverified.
+
+## ARAM image presentation (Issue #127)
+
+The requested display-only change removes repeated provider branding from the hero summary, source metric and equipment status. Image data freshness, update time and equipment availability remain visible. JSON provider/source attribution and internal diagnostics remain unchanged; use of third-party data remains subject to its applicable terms. Renderer cache version 6 invalidates the previous image variant. Production acceptance and publication are tracked in Issue #127.

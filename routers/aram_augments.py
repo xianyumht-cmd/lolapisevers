@@ -17,7 +17,7 @@ from services.aram_base_balance_service import query_aram_base_balance
 
 router = APIRouter()
 logger = logging.getLogger("LOLDataSystem")
-ARAM_IMAGE_RENDERER_VERSION = "5"
+ARAM_IMAGE_RENDERER_VERSION = "6"
 
 
 def _balance_unavailable(error_class: str = "unexpected_error") -> dict:
@@ -142,6 +142,12 @@ def _aram_image_cache_key(payload: dict) -> tuple[str, str]:
         "skill_order": payload.get("skill_order") or [],
         "balance": payload.get("balance") or {},
         "total": payload.get("total") or 0,
+        "source": payload.get("source") or "",
+        "stale": bool(payload.get("stale")),
+        "updated_at": payload.get("updated_at") or "",
+        "cache_expires_in": payload.get("cache_expires_in"),
+        "build_status": (payload.get("timing") or {}).get("build_status") if isinstance(payload.get("timing"), dict) else None,
+        "build_snapshot_age": (payload.get("timing") or {}).get("optional_snapshot_age_seconds") if isinstance(payload.get("timing"), dict) else None,
         "renderer": ARAM_IMAGE_RENDERER_VERSION,
     }
     digest = hashlib.sha256(
