@@ -1,7 +1,13 @@
 """Local storage safety policy. No upstream calls or global database changes."""
 from __future__ import annotations
 
+import json
+import logging
+import os
 import shutil
+import stat
+import threading
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -14,6 +20,8 @@ SNAPSHOT_MAX_ROWS = 2048
 SNAPSHOT_MAX_BYTES = 256 * 1024
 SNAPSHOT_DELETE_BATCH = 500
 SNAPSHOT_REAP_INTERVAL = 3600
+STATUS_PATH = ROOT / "data" / "storage-governance.json"
+LOG = logging.getLogger(__name__)
 
 
 def disk_state(path: Path) -> dict:
@@ -57,3 +65,177 @@ def policy() -> dict:
             "snapshot_interval_seconds": SNAPSHOT_REAP_INTERVAL,
             "minimum_free_bytes": 2 * GIB,
             "minimum_free_percent": 5}
+
+def _reparse(info) -> bool:
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & 1024)
+
+
+def directory_usage(path: Path, *, limit=50000, seconds=2.0) -> dict:
+    """Bounded scan, never follow symlinks/junctions or read file contents."""
+    total = files = visited = 0
+    pending = [Path(path)]
+    deadline = time.monotonic() + seconds
+    complete = True
+    try:
+        while pending:
+            current = pending.pop()
+            try:
+                info = current.lstat()
+            except FileNotFoundError:
+                continue
+            except OSError:
+                complete = False
+                continue
+            if _reparse(info):
+                complete = False
+                continue
+            if stat.S_ISREG(info.st_mode):
+                total += info.st_size
+                files += 1
+                continue
+            if not stat.S_ISDIR(info.st_mode):
+                continue
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    visited += 1
+                    if visited > limit or time.monotonic() >= deadline:
+                        return {"bytes": total, "files": files, "complete": False}
+                    try:
+                        item = entry.stat(follow_symlinks=False)
+                        if _reparse(item):
+                            complete = False
+                        elif stat.S_ISDIR(item.st_mode):
+                            pending.append(Path(entry.path))
+                        elif stat.S_ISREG(item.st_mode):
+                            total += item.st_size
+                            files += 1
+                    except OSError:
+                        complete = False
+    except OSError:
+        complete = False
+    return {"bytes": total, "files": files, "complete": complete}
+
+
+def update_home() -> Path:
+    return Path(os.getenv("LOLAPI_UPDATE_HOME") or
+                (Path(os.getenv("PROGRAMDATA") or ROOT.parent) / "LOLDataSystem" / "updates")).resolve()
+
+
+def inventory() -> dict:
+    risk = Path(os.getenv("CONTACT_RISK_DB_PATH") or ROOT / "data" / "contact_risk.db")
+    quality = ROOT / "data" / "service-quality.db"
+    paths = {
+        "image_cache": Path(os.getenv("IMAGE_ASSET_CACHE_DIR") or ROOT / "data" / "image-cache"),
+        "upstream_snapshots": Path(os.getenv("UPSTREAM_SNAPSHOT_DIR") or ROOT / "data" / "upstream_snapshots"),
+        "logs": ROOT / "logs",
+        "updates": update_home(),
+        "deployment_backups": ROOT.parent / (ROOT.name + ".deploy-backups"),
+        "diagnostics": ROOT / "diagnostics",
+    }
+    result = {key: {**directory_usage(path), "volume": disk_state(path)}
+              for key, path in paths.items()}
+    for label, path in (("service_quality", quality), ("contact_risk", risk)):
+        items = [directory_usage(Path(str(path) + suffix)) for suffix in ("", "-wal", "-shm")]
+        result[label] = {"bytes": sum(x["bytes"] for x in items),
+                         "files": sum(x["files"] for x in items),
+                         "complete": all(x["complete"] for x in items),
+                         "volume": disk_state(path)}
+    return result
+
+
+def read_status(path=None) -> dict:
+    path = STATUS_PATH if path is None else Path(path)
+    try:
+        if path.stat().st_size > 512 * 1024:
+            raise ValueError("oversized status")
+        state = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(state, dict):
+            raise ValueError("invalid status")
+        age = max(0, int(time.time()) - int(state["timestamp"]))
+        state["age_seconds"] = age
+        state["state"] = "stale" if age > 900 else "ok"
+        state["policy"] = policy()
+        return state
+    except (OSError, ValueError, TypeError, KeyError):
+        return {"state": "unavailable", "policy": policy()}
+
+
+def _write_status(path: Path, state: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix(".tmp")
+    try:
+        temp.write_text(json.dumps(state, ensure_ascii=True, default=str), encoding="utf-8")
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+class StorageWorker:
+    """One API-owned background maintenance loop; no database/server global mutation."""
+    def __init__(self, context, *, path=None):
+        self.context = context
+        self.path = STATUS_PATH if path is None else Path(path)
+        self.stop_event = threading.Event()
+        self.thread = None
+        self.next_reap = 0.0
+        self.last_reap = {"state": "not_run"}
+        self.history = []
+
+    def start(self):
+        if self.thread is None:
+            self.thread = threading.Thread(target=self._run, name="storage-governance", daemon=True)
+            self.thread.start()
+
+    def stop(self):
+        self.stop_event.set()
+        if self.thread is not None:
+            self.thread.join(timeout=3)
+
+    @staticmethod
+    def _read(method):
+        try:
+            return method()
+        except Exception as exc:
+            return {"state": "unavailable", "error": type(exc).__name__}
+
+    def collect(self):
+        now = int(time.time())
+        db = self.context.db
+        snapshot = {"state": "unavailable"}
+        binlog = {"state": "unavailable"}
+        if db is not None:
+            if time.monotonic() >= self.next_reap:
+                self.last_reap = self._read(db.reap_cross_snapshots)
+                self.next_reap = time.monotonic() + (
+                    300 if self.last_reap.get("backlog") else SNAPSHOT_REAP_INTERVAL)
+            snapshot = self._read(db.snapshot_storage_status)
+            binlog = self._read(db.binlog_storage_status)
+        assets = inventory()
+        point = {"hour": now // 3600 * 3600,
+                 "project_volume_free": disk_state(ROOT)["free"],
+                 "assets": {key: item["bytes"] for key, item in assets.items() if item["complete"]},
+                 "snapshot_data_bytes": snapshot.get("data_bytes"),
+                 "binlog_bytes": binlog.get("bytes")}
+        self.history = [item for item in self.history if item["hour"] != point["hour"]][-167:] + [point]
+        return {"timestamp": now, "assets": assets, "snapshot": snapshot, "binlog": binlog,
+                "last_reap": self.last_reap, "history": self.history,
+                "project_volume": disk_state(ROOT)}
+
+    def _run(self):
+        previous = read_status(self.path)
+        history = previous.get("history")
+        if isinstance(history, list):
+            self.history = [item for item in history[-168:]
+                            if isinstance(item, dict) and isinstance(item.get("hour"), int)]
+        # Do not block startup or make a preflight depend on maintenance.
+        if self.stop_event.wait(60):
+            return
+        while not self.stop_event.is_set():
+            try:
+                state = self.collect()
+                if not self.stop_event.is_set():
+                    _write_status(self.path, state)
+            except Exception as exc:
+                LOG.warning("storage governance unavailable: %s", type(exc).__name__)
+            if self.stop_event.wait(300):
+                break

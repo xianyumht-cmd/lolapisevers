@@ -42,6 +42,7 @@ class Database:
             raise ValueError("MySQL charset 不在允许列表中")
         self.database = normalized_database
         self.charset = normalized_charset
+        self._snapshot_datadir = None
         self._ensure_database_and_tables()
 
     @contextmanager
@@ -339,6 +340,9 @@ class Database:
             with conn.cursor() as cur:
                 if not self._snapshot_lock(cur):
                     return
+                volume = self._snapshot_volume(cur)
+                if volume["state"] not in {"ok", "remote"}:
+                    return
                 if self._snapshot_row_count(cur) >= SNAPSHOT_MAX_ROWS:
                     return
                 cur.execute(
@@ -363,6 +367,21 @@ class Database:
         cur.execute("SELECT GET_LOCK(%s, 0) AS acquired", (lock_name,))
         return bool((cur.fetchone() or {}).get("acquired"))
 
+    def _snapshot_volume(self, cur) -> dict:
+        # Never interpret a remote server's data directory as a local path.
+        if self.host.lower() not in {"127.0.0.1", "localhost", "::1"}:
+            return {"state": "remote", "free": None, "total": None}
+        if self._snapshot_datadir is None:
+            cur.execute("SELECT @@datadir AS datadir")
+            value = (cur.fetchone() or {}).get("datadir")
+            if value:
+                path = Path(value)
+                if path.is_absolute() and path.is_dir():
+                    self._snapshot_datadir = path
+        if self._snapshot_datadir is None:
+            return {"state": "unknown", "free": None, "total": None}
+        return disk_state(self._snapshot_datadir)
+
     @staticmethod
     def _snapshot_row_count(cur) -> int:
         cur.execute(
@@ -377,9 +396,9 @@ class Database:
             with conn.cursor() as cur:
                 if not self._snapshot_lock(cur):
                     return {"state": "busy", "deleted": 0}
-                volume = disk_state(Path(__file__).resolve().parent)
-                if volume["state"] in {"critical", "unknown"}:
-                    return {"state": "deferred_disk", "deleted": 0}
+                volume = self._snapshot_volume(cur)
+                if volume["state"] in {"critical", "unknown", "remote"}:
+                    return {"state": "deferred_disk", "deleted": 0, "volume": volume}
                 cur.execute("SET SESSION innodb_lock_wait_timeout=2")
                 cutoff = datetime.now() - timedelta(days=SNAPSHOT_RETENTION_DAYS)
                 cur.execute(
@@ -395,8 +414,9 @@ class Database:
                     )
                     deleted += cur.rowcount
                     count = self._snapshot_row_count(cur)
-                return {"state": "ok", "deleted": deleted, "rows_at_most": count,
-                        "row_count_capped": count > SNAPSHOT_MAX_ROWS}
+                return {"state": "ok", "deleted": deleted, "bounded_row_count": count,
+                        "row_count_capped": count > SNAPSHOT_MAX_ROWS, "volume": volume,
+                        "backlog": deleted >= SNAPSHOT_DELETE_BATCH}
 
     def snapshot_storage_status(self) -> dict:
         """Metadata only. TABLE_ROWS and allocated bytes are estimates in InnoDB."""
@@ -408,7 +428,9 @@ class Database:
                     "FROM information_schema.TABLES WHERE TABLE_SCHEMA=%s "
                     "AND TABLE_NAME='cross_query_snapshots'", (self.database,),
                 )
-                return cur.fetchone() or {}
+                result = cur.fetchone() or {}
+                result["volume"] = self._snapshot_volume(cur)
+                return result
 
     def binlog_storage_status(self) -> dict:
         """Read-only diagnostics; missing privileges must remain unknown."""
