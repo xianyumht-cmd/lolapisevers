@@ -7,6 +7,7 @@ original locations so old releases and rollback see the same data.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -46,10 +47,29 @@ def update_roots(primary=None, control=None) -> tuple[Path, ...]:
     )))
 
 
-def deployment_roots() -> tuple[Path, Path]:
-    """Keep the old same-volume backup/candidate layout for the V3 deployer."""
+def legacy_deployment_roots() -> tuple[Path, Path]:
     return (PROJECT_ROOT.with_name(PROJECT_ROOT.name + ".deploy-backups"),
             PROJECT_ROOT.with_name(PROJECT_ROOT.name + ".deploy-candidates"))
+
+
+def deployment_roots() -> tuple[Path, Path]:
+    # V3 moves virtual environments as directories, not cross-volume copies.
+    home = data_home()
+    try:
+        validate_staging_home(home)
+        if home.drive.casefold() != PROJECT_ROOT.drive.casefold():
+            raise ValueError("different volume")
+        backup, candidate = (home / "backups").resolve(), (home / "candidates").resolve()
+        staging = update_home()
+        for path in (backup, candidate):
+            validate_staging_home(path)
+            if path.is_relative_to(staging) or staging.is_relative_to(path):
+                raise ValueError("overlapping deployment storage")
+        if backup == candidate or backup.is_relative_to(candidate) or candidate.is_relative_to(backup):
+            raise ValueError("overlapping deployment storage")
+        return backup, candidate
+    except ValueError:
+        return legacy_deployment_roots()
 
 
 def validate_staging_home(path: Path) -> None:
@@ -63,8 +83,6 @@ def validate_staging_home(path: Path) -> None:
 def select_staging(primary: Path, control: Path, release_id: str, target: str,
                    zip_name: str, *, reset=False) -> Path:
     """Reuse only the same target's old download; never move live helper files."""
-    import re
-
     if not re.fullmatch(r"[0-9]+", release_id) or not re.fullmatch(r"[0-9a-f]{40}", target):
         raise ValueError("invalid release identity")
     expected = f"LOLDataSystem-full-bug-repair-safe-deploy-{target[:12]}-py311-py314-winps51-v3.zip"
@@ -85,7 +103,7 @@ def select_staging(primary: Path, control: Path, release_id: str, target: str,
 
 def asset_paths() -> dict[str, Path]:
     backup, candidate = deployment_roots()
-    return {
+    paths = {
         "image_cache": configured_path("IMAGE_ASSET_CACHE_DIR", LOCAL_DATA / "image-cache"),
         "upstream_snapshots": configured_path("UPSTREAM_SNAPSHOT_DIR", LOCAL_DATA / "upstream_snapshots"),
         "logs": LOGS,
@@ -109,6 +127,12 @@ def asset_paths() -> dict[str, Path]:
         "so1_token": PROJECT_ROOT / ".so1_token.txt",
         "browser_runtime": configured_path("PLAYWRIGHT_BROWSERS_PATH", PROJECT_ROOT / "ms-playwright"),
     }
+    old_backup, old_candidate = legacy_deployment_roots()
+    if backup != old_backup:
+        paths["legacy_deployment_backups"] = old_backup
+    if candidate != old_candidate:
+        paths["legacy_deployment_candidates"] = old_candidate
+    return paths
 
 
 def layout_summary() -> dict:
@@ -117,5 +141,6 @@ def layout_summary() -> dict:
             "update_control_home": str(update_control_home()),
             "data_home_override": bool((os.getenv("LOLAPI_DATA_HOME") or "").strip()),
             "update_home_override": bool((os.getenv("LOLAPI_UPDATE_HOME") or "").strip()),
-            "migration": "new_staging_only",
+            "backup_home": str(deployment_roots()[0]), "candidate_home": str(deployment_roots()[1]),
+            "migration": "new_deployment_artifacts_only",
             "legacy_durable_data_preserved": True}
