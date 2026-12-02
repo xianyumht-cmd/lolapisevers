@@ -328,7 +328,7 @@
       return;
     }
     setText('logContent', result.data.content || '当前筛选条件下没有日志内容');
-    setText('logViewerMeta', `${name} · ${lines} 行${search ? ` · 关键词：${search}` : ''}`);
+    setText('logViewerMeta', `${name} · ${lines} 行${search ? ` · 关键词：${search}` : ''}${result.data.truncated ? ' · 仅搜索末尾 2 MiB' : ''}`);
   }
 
   async function initLogs() {

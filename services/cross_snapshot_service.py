@@ -1,9 +1,13 @@
 import asyncio
+import logging
 from services.service_quality import measured
 from datetime import datetime
 from typing import Any, Dict, Optional
 
 from db import Database
+from services.storage_governance import snapshot_is_current
+
+LOG = logging.getLogger(__name__)
 
 
 @measured("snapshot")
@@ -18,20 +22,29 @@ async def upsert_cross_snapshot(
 ) -> None:
     if db is None:
         return
-    await asyncio.to_thread(
-        db.upsert_cross_snapshot,
-        query_name=query_name,
-        region=region,
-        display_name=display_name,
-        payload_pretty=payload_pretty,
-        payload_raw=payload_raw,
-        is_success=True,
-        updated_at=datetime.now(),
-    )
+    try:
+        await asyncio.to_thread(
+            db.upsert_cross_snapshot,
+            query_name=query_name,
+            region=region,
+            display_name=display_name,
+            payload_pretty=payload_pretty,
+            payload_raw=payload_raw,
+            is_success=True,
+            updated_at=datetime.now(),
+        )
+    except Exception as exc:
+        # Persistence is an optional fallback, never the live-query result.
+        LOG.warning("cross snapshot write unavailable: %s", type(exc).__name__)
 
 
 @measured("snapshot")
 async def get_cross_snapshot(db: Optional[Database], *, query_name: str, region: str) -> Optional[Dict[str, Any]]:
     if db is None:
         return None
-    return await asyncio.to_thread(db.get_cross_snapshot, query_name=query_name, region=region)
+    try:
+        row = await asyncio.to_thread(db.get_cross_snapshot, query_name=query_name, region=region)
+        return row if row and snapshot_is_current(row.get("updated_at")) else None
+    except Exception as exc:
+        LOG.warning("cross snapshot read unavailable: %s", type(exc).__name__)
+        return None

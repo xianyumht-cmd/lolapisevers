@@ -69,7 +69,9 @@ def build_app() -> FastAPI:
 
 if __name__ == "__main__":
     import uvicorn
+    from services.storage_governance import configure_runtime_logging
 
+    configure_runtime_logging("main_api")
     application = build_app()
     config = application.state.config
     uvicorn.run(
@@ -78,4 +80,5 @@ if __name__ == "__main__":
         port=config.app_port,
         # Avoid collecting raw QQ / Riot ID query strings in access logs.
         access_log=False,
+        log_config=None,
     )

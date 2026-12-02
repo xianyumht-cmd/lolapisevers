@@ -6,6 +6,7 @@ from fastapi import FastAPI
 
 from core.context import create_app_context
 from services.service_quality import QualityWriter, configure_so1
+from services.storage_governance import StorageWorker
 from services.target_file_watch_runtime import create_target_file_watch_service
 
 
@@ -16,6 +17,7 @@ async def lifespan(app: FastAPI):
     client = None
     target_file_watch_service = None
     writer = None
+    storage_worker = None
     try:
         writer = QualityWriter(build=app.state.build_info.get("commit_sha"))
         writer.start()
@@ -39,6 +41,13 @@ async def lifespan(app: FastAPI):
             await asyncio.to_thread(ctx.start)
         except Exception as exc:
             logger.error("startup application context failed: %s", type(exc).__name__)
+
+    if ctx is not None:
+        try:
+            storage_worker = StorageWorker(ctx, build=app.state.build_info.get("commit_sha"))
+            storage_worker.start()
+        except Exception as exc:
+            logger.warning("storage worker startup failed: %s", type(exc).__name__)
 
     try:
         if client is not None:
@@ -67,6 +76,8 @@ async def lifespan(app: FastAPI):
         except Exception as exc:
             logger.error("shutdown browser close failed: %s", exc)
         finally:
+            if storage_worker is not None:
+                await asyncio.to_thread(storage_worker.stop)
             app.state.quality_writer = None
             if writer is not None:
                 await asyncio.to_thread(writer.stop)

@@ -1,12 +1,19 @@
 import logging
+import hashlib
 import json
 import re
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
 import pymysql
 from pymysql.cursors import DictCursor
+
+from services.storage_governance import (
+    MIB, SNAPSHOT_DELETE_BATCH, SNAPSHOT_MAX_BYTES, SNAPSHOT_MAX_ROWS,
+    SNAPSHOT_RETENTION_DAYS, disk_state, optional_writes_allowed,
+)
 
 
 class Database:
@@ -35,10 +42,11 @@ class Database:
             raise ValueError("MySQL charset 不在允许列表中")
         self.database = normalized_database
         self.charset = normalized_charset
+        self._snapshot_datadir = None
         self._ensure_database_and_tables()
 
     @contextmanager
-    def _connection(self, with_db: bool = True):
+    def _connection(self, with_db: bool = True, *, timeout: Optional[int] = None):
         """提供数据库连接上下文。"""
         conn = pymysql.connect(
             host=self.host,
@@ -49,6 +57,8 @@ class Database:
             charset=self.charset,
             autocommit=True,
             cursorclass=DictCursor,
+            **({"connect_timeout": timeout, "read_timeout": timeout, "write_timeout": timeout}
+               if timeout is not None else {}),
         )
         try:
             yield conn
@@ -323,8 +333,18 @@ class Database:
         ts = updated_at or datetime.now()
         pretty_text = json.dumps(payload_pretty, ensure_ascii=False)
         raw_text = json.dumps(payload_raw, ensure_ascii=False) if payload_raw is not None else None
-        with self._connection() as conn:
+        if (len(pretty_text.encode("utf-8")) + len((raw_text or "").encode("utf-8"))
+                > SNAPSHOT_MAX_BYTES or not optional_writes_allowed()):
+            return
+        with self._connection(timeout=3) as conn:
             with conn.cursor() as cur:
+                if not self._snapshot_lock(cur):
+                    return
+                volume = self._snapshot_volume(cur)
+                if volume["state"] not in {"ok", "remote"}:
+                    return
+                if self._snapshot_row_count(cur) >= SNAPSHOT_MAX_ROWS:
+                    return
                 cur.execute(
                     """
                     INSERT INTO cross_query_snapshots
@@ -340,9 +360,123 @@ class Database:
                     (query_name, region, display_name, pretty_text, raw_text, 1 if is_success else 0, ts),
                 )
 
+    def _snapshot_lock(self, cur) -> bool:
+        # Server-scoped lock serializes quota admission and reaping across processes.
+        # This connection owns it; closing the connection releases it.
+        lock_name = "lapi-snapshot-" + hashlib.sha256(self.database.encode()).hexdigest()[:40]
+        cur.execute("SELECT GET_LOCK(%s, 0) AS acquired", (lock_name,))
+        return bool((cur.fetchone() or {}).get("acquired"))
+
+    def _snapshot_volume(self, cur) -> dict:
+        # Never interpret a remote server's data directory as a local path.
+        if self.host.lower() not in {"127.0.0.1", "localhost", "::1"}:
+            return {"state": "remote", "free": None, "total": None}
+        if self._snapshot_datadir is None:
+            cur.execute("SELECT @@datadir AS datadir")
+            value = (cur.fetchone() or {}).get("datadir")
+            if value:
+                path = Path(value)
+                if path.is_absolute() and path.is_dir():
+                    self._snapshot_datadir = path
+        if self._snapshot_datadir is None:
+            return {"state": "unknown", "free": None, "total": None}
+        return disk_state(self._snapshot_datadir)
+
+    @staticmethod
+    def _snapshot_row_count(cur) -> int:
+        cur.execute(
+            "SELECT COUNT(*) AS n FROM (SELECT id FROM cross_query_snapshots LIMIT %s) AS bounded",
+            (SNAPSHOT_MAX_ROWS + 1,),
+        )
+        return int(cur.fetchone()["n"])
+
+    def reap_cross_snapshots(self) -> dict:
+        """Delete only this regenerable cache, at most two small autocommit batches."""
+        with self._connection(timeout=3) as conn:
+            with conn.cursor() as cur:
+                if not self._snapshot_lock(cur):
+                    return {"state": "busy", "deleted": 0}
+                volume = self._snapshot_volume(cur)
+                if volume["state"] in {"critical", "unknown", "remote"}:
+                    return {"state": "deferred_disk", "deleted": 0, "volume": volume}
+                cur.execute("SET SESSION innodb_lock_wait_timeout=2")
+                cutoff = datetime.now() - timedelta(days=SNAPSHOT_RETENTION_DAYS)
+                deleted, expired_backlog, oversized = self._delete_snapshot_batch(cur, cutoff)
+                count = self._snapshot_row_count(cur)
+                if count >= SNAPSHOT_MAX_ROWS and volume["state"] == "ok":
+                    more, _, extra_oversized = self._delete_snapshot_batch(cur)
+                    deleted += more
+                    oversized += extra_oversized
+                    count = self._snapshot_row_count(cur)
+                return {"state": "ok", "deleted": deleted, "bounded_row_count": count,
+                        "row_count_capped": count > SNAPSHOT_MAX_ROWS, "volume": volume,
+                        "oversized_legacy_rows_seen": oversized,
+                        "backlog": expired_backlog or count >= SNAPSHOT_MAX_ROWS}
+
+    @staticmethod
+    def _delete_snapshot_batch(cur, cutoff=None) -> tuple[int, bool, int]:
+        # Legacy rows can exceed the new payload cap; limit estimated binlog amplification.
+        where = " WHERE updated_at < %s" if cutoff is not None else ""
+        args = (cutoff, SNAPSHOT_DELETE_BATCH) if cutoff is not None else (SNAPSHOT_DELETE_BATCH,)
+        cur.execute(
+            "SELECT id, OCTET_LENGTH(payload_pretty)+COALESCE(OCTET_LENGTH(payload_raw),0) AS payload_bytes "
+            "FROM cross_query_snapshots" + where + " ORDER BY updated_at,id LIMIT %s", args,
+        )
+        rows = cur.fetchall()
+        ids = []
+        total = oversized = 0
+        budget = 16 * MIB
+        for row in rows:
+            size = int(row["payload_bytes"])
+            if size > budget:
+                oversized += 1
+                continue
+            if total + size > budget:
+                break
+            ids.append(int(row["id"]))
+            total += size
+        if not ids:
+            return 0, False, oversized
+        placeholders = ",".join(["%s"] * len(ids))
+        guard = " AND updated_at < %s" if cutoff is not None else ""
+        params = (*ids, cutoff) if cutoff is not None else tuple(ids)
+        cur.execute("DELETE FROM cross_query_snapshots WHERE id IN (" + placeholders + ")" + guard, params)
+        deleted = cur.rowcount
+        return deleted, len(rows) >= SNAPSHOT_DELETE_BATCH or deleted < len(rows) - oversized, oversized
+
+    def snapshot_storage_status(self) -> dict:
+        """Metadata only. TABLE_ROWS and allocated bytes are estimates in InnoDB."""
+        with self._connection(timeout=3) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT TABLE_ROWS AS estimated_rows, DATA_LENGTH AS data_bytes, "
+                    "INDEX_LENGTH AS index_bytes, DATA_FREE AS free_bytes "
+                    "FROM information_schema.TABLES WHERE TABLE_SCHEMA=%s "
+                    "AND TABLE_NAME='cross_query_snapshots'", (self.database,),
+                )
+                result = cur.fetchone() or {}
+                result["volume"] = self._snapshot_volume(cur)
+                return result
+
+    def binlog_storage_status(self) -> dict:
+        """Read-only diagnostics; missing privileges must remain unknown."""
+        result = {}
+        with self._connection(timeout=3) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SHOW VARIABLES WHERE Variable_name IN "
+                            "('version','log_bin','binlog_expire_logs_seconds','expire_logs_days')")
+                result["variables"] = {row["Variable_name"]: row["Value"] for row in cur.fetchall()}
+                try:
+                    cur.execute("SHOW BINARY LOGS")
+                    rows = cur.fetchall()
+                    result.update(bytes=sum(int(row["File_size"]) for row in rows), files=len(rows))
+                except pymysql.MySQLError:
+                    result.update(bytes=None, files=None)
+        return result
+
     def get_cross_snapshot(self, *, query_name: str, region: str) -> Optional[Dict[str, Any]]:
         """读取跨区查询最近快照。"""
-        with self._connection() as conn:
+        with self._connection(timeout=3) as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """

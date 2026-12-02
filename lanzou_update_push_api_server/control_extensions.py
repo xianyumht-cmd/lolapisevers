@@ -9,6 +9,8 @@ from fastapi.staticfiles import StaticFiles
 
 from services.image_asset_store import get_image_asset_sync_manager
 from services.service_quality import read_summary, read_trace
+from services.storage_governance import read_status as read_storage_status
+from .control_ui.pages import render_storage_governance_page
 
 from . import management, parser_center_admin
 from .config import sanitized_config
@@ -183,6 +185,14 @@ def install_control_extensions(app: FastAPI, service) -> None:
     @app.get("/diagnostics", response_class=HTMLResponse, include_in_schema=False)
     async def diagnostics_page() -> str:
         return render_diagnostics_page()
+
+    @app.get("/storage-governance", response_class=HTMLResponse, include_in_schema=False)
+    async def storage_governance_page() -> str:
+        return render_storage_governance_page()
+
+    @app.get("/admin/storage-governance")
+    async def admin_storage_governance() -> dict[str, Any]:
+        return await asyncio.to_thread(read_storage_status)
 
     @app.get("/service-quality", response_class=HTMLResponse, include_in_schema=False)
     async def service_quality_page() -> str:

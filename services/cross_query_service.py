@@ -6,6 +6,7 @@ from services.service_quality import measured, span
 from services.cross_formatter import build_cross_pretty
 from services.cross_snapshot_service import get_cross_snapshot, upsert_cross_snapshot
 from so1_client import So1ClientError
+from services.storage_governance import snapshot_is_current
 
 logger = logging.getLogger("LOLDataSystem")
 
@@ -45,7 +46,9 @@ async def query_cross(ctx: AppContext, *, name: str, region: Optional[str], outp
     region_key = region_str or "AUTO"
     cache_key = f"cross:{name}:{region_key}:{output_format}"
     cache_hit, cache_ttl = ctx.cross_cache.get_with_remaining_ttl(cache_key)
-    if isinstance(cache_hit, dict):
+    if isinstance(cache_hit, dict) and (
+        not cache_hit.get("is_stale") or snapshot_is_current(cache_hit.get("snapshot_updated_at"))
+    ):
         result = dict(cache_hit)
         result["cache_origin"] = str(result.get("cache_origin") or result.get("source") or "")
         result["source"] = "cache"

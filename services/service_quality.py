@@ -22,6 +22,8 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 
+from services.storage_governance import MIB, disk_state
+
 DB_PATH = Path(__file__).resolve().parents[1] / "data" / "service-quality.db"
 LOG = logging.getLogger(__name__)
 FEATURES = frozenset({"battle", "shard", "aram", "lolban", "dynamic", "scammer", "peer", "unknown"})
@@ -676,6 +678,8 @@ class QualityWriter:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA synchronous=NORMAL")
             db.execute("PRAGMA max_page_count=65536")
+            db.execute("PRAGMA journal_size_limit=16777216")
+            db.execute("PRAGMA wal_autocheckpoint=1000")
             db.executescript(_SCHEMA)
             db.commit()
             return db
@@ -715,12 +719,26 @@ class QualityWriter:
         return inserted
 
     def _prune(self, db, now):
+        backlog = False
         with db:
-            db.execute("DELETE FROM quality_events WHERE request_id IN "
-                       "(SELECT request_id FROM quality_events WHERE ts<? LIMIT 10000)", (now - 7 * 86400,))
+            cursor = db.execute("DELETE FROM quality_events WHERE request_id IN "
+                                "(SELECT request_id FROM quality_events WHERE ts<? LIMIT 1000)",
+                                (now - 7 * 86400,))
+            backlog = cursor.rowcount >= 1000
             for resolution, days in RESOLUTIONS:
-                db.execute("DELETE FROM quality_buckets WHERE resolution=? AND bucket<?",
-                           (resolution, now - days * 86400))
+                key = "(resolution,bucket,build,feature,metric,label,outcome,bin)"
+                cursor = db.execute(
+                    f"DELETE FROM quality_buckets WHERE {key} IN "
+                    f"(SELECT {key[1:-1]} FROM quality_buckets WHERE resolution=? AND bucket<? LIMIT 2000)",
+                    (resolution, now - days * 86400))
+                backlog = backlog or cursor.rowcount >= 2000
+        return backlog
+
+    def _wal_ready(self, db):
+        wal = Path(str(self.path) + "-wal")
+        if wal.exists() and wal.stat().st_size >= 64 * MIB:
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        return not wal.exists() or wal.stat().st_size < 64 * MIB
 
     def _run(self):
         db = None
@@ -736,8 +754,25 @@ class QualityWriter:
                 except queue.Empty:
                     pass
                 try:
+                    volume = disk_state(self.path)
+                    if volume["state"] in {"critical", "unknown"}:
+                        raise OSError("quality disk unavailable")
                     if db is None:
+                        if volume["state"] != "ok" and not self.path.is_file():
+                            raise OSError("quality disk pressure")
                         db = self._connect()
+                    now = time.monotonic()
+                    if not self._wal_ready(db):
+                        raise OSError("quality WAL pressure")
+                    # Retention must run before writes, including after SQLITE_FULL.
+                    if now >= next_prune and self.role == "api":
+                        next_prune = now + 60
+                        backlog = self._prune(db, int(time.time()))
+                        next_prune = now + (60 if backlog else 3600)
+                    if not self._wal_ready(db):
+                        raise OSError("quality WAL pressure after maintenance")
+                    if volume["state"] != "ok":
+                        raise OSError("quality disk pressure")
                     if batch:
                         inserted = self._batch(db, batch)
                         with self.lock:
@@ -762,10 +797,9 @@ class QualityWriter:
                             db.executemany(_UPSERT, [(*key, *values) for key, values in acc.items()])
                             self._status(db, ts, cpu_percent, rss, private)
                         next_status = now + 30
-                    if now >= next_prune and self.role == "api":
-                        self._prune(db, int(time.time()))
-                        next_prune = now + 3600
                 except Exception as exc:
+                    if isinstance(exc, sqlite3.OperationalError) and getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
+                        next_prune = min(next_prune, time.monotonic() + 60)
                     with self.lock:
                         self.dropped += len(batch)
                     if db is not None:
@@ -783,7 +817,7 @@ class QualityWriter:
                         self.dropped += 1
                     except queue.Empty:
                         break
-            if db is not None:
+            if db is not None and disk_state(self.path)["state"] == "ok" and self._wal_ready(db):
                 with db:
                     self._status(db, int(time.time()))
         except Exception as exc:

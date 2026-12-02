@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from services.storage_governance import IMAGE_CACHE_BUDGET, directory_usage, optional_writes_allowed, _reparse
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CACHE_ROOT = PROJECT_ROOT / "data" / "image-cache"
 CDRAGON_BASE = "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1"
@@ -119,6 +121,9 @@ class DiskImageAssetStore:
             else max(0, int(ttl_days))
         )
         self._lock = threading.RLock()
+        self._budget_bytes = 0
+        self._budget_checked = -60.0
+        self._budget_complete = False
 
     def _path(self, kind: str, asset_id: str) -> Path:
         safe_kind = kind if kind in _VALID_KINDS else "misc"
@@ -170,6 +175,16 @@ class DiskImageAssetStore:
         digest = hashlib.sha256(content).hexdigest()
         old_digest = ""
         with self._lock:
+            if not optional_writes_allowed(self.root):
+                return {"ok": False, "status": "failed", "error": "storage_pressure"}
+            now = time.monotonic()
+            if now - self._budget_checked >= 60:
+                usage = directory_usage(self.root)
+                self._budget_bytes = usage["bytes"]
+                self._budget_complete = usage["complete"]
+                self._budget_checked = now
+            if not self._budget_complete or self._budget_bytes + len(content) > IMAGE_CACHE_BUDGET:
+                return {"ok": False, "status": "failed", "error": "cache_budget"}
             try:
                 if path.exists():
                     old_digest = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -197,6 +212,7 @@ class DiskImageAssetStore:
                     handle.flush()
                     os.fsync(handle.fileno())
                 os.replace(temp_path, path)
+                self._budget_bytes += len(content)
             finally:
                 temp_path.unlink(missing_ok=True)
 
@@ -293,6 +309,53 @@ class DiskImageAssetStore:
             key=lambda value: int(value),
         )
 
+    def reap(self) -> dict[str, Any]:
+        """Bounded, age/size-based removal of this store's regenerable files only."""
+        with self._lock:
+            usage = directory_usage(self.root)
+            if not usage["complete"]:
+                return {"state": "incomplete", "files": 0, "bytes": 0}
+            candidates = []
+            now = time.time()
+            try:
+                if _reparse(self.root.lstat()):
+                    return {"state": "unsafe_root", "files": 0, "bytes": 0}
+                for kind in _VALID_KINDS:
+                    directory = self.root / kind
+                    if not directory.is_dir() or _reparse(directory.lstat()):
+                        continue
+                    for path in directory.iterdir():
+                        if not re.fullmatch(r"[0-9a-f]{64}\.img" if kind == "misc" else r"[0-9]+\.png", path.name):
+                            continue
+                        info = path.lstat()
+                        if _reparse(info) or not path.is_file() or now - info.st_mtime < 3600:
+                            continue
+                        candidates.append((info.st_mtime, path, info))
+                        if len(candidates) > 50000:
+                            return {"state": "incomplete", "files": 0, "bytes": 0}
+            except FileNotFoundError:
+                return {"state": "missing", "files": 0, "bytes": 0}
+            except OSError:
+                return {"state": "unavailable", "files": 0, "bytes": 0}
+            removed = reclaimed = 0
+            for modified, path, info in sorted(candidates, key=lambda item: item[0]):
+                if removed >= 500 or reclaimed >= 32 * 1024 * 1024:
+                    break
+                expired = self.ttl_days > 0 and now - modified > (self.ttl_days + 7) * 86400
+                if not expired and usage["bytes"] - reclaimed <= IMAGE_CACHE_BUDGET:
+                    continue
+                try:
+                    latest = path.lstat()
+                    if _reparse(latest) or latest != info:
+                        continue
+                    path.unlink()
+                    removed += 1
+                    reclaimed += info.st_size
+                except OSError:
+                    continue
+            self._budget_checked = -60.0
+            return {"state": "ok", "files": removed, "bytes": reclaimed}
+
     def status(self) -> dict[str, Any]:
         counts = {"profile": 0, "champion": 0, "item": 0, "misc": 0}
         expired = 0
@@ -323,6 +386,7 @@ class DiskImageAssetStore:
             "counts": counts,
             "total_files": sum(counts.values()),
             "total_bytes": total_bytes,
+            "budget_bytes": IMAGE_CACHE_BUDGET,
             "expired_files": expired,
             "last_updated_at": (
                 datetime.fromtimestamp(latest_mtime, timezone.utc).isoformat()
@@ -373,7 +437,10 @@ class PersistentImageAssetCache:
     def set(self, key: Any, value: Any) -> None:
         url = self._url_from_key(key)
         if url and isinstance(value, bytes) and value:
-            self.store.write_url(url, value)
+            try:
+                self.store.write_url(url, value)
+            except OSError:
+                pass
         self.memory.set(key, value)
 
 

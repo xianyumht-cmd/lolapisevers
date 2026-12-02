@@ -147,3 +147,10 @@ Treat configuration behavior as one cross-surface contract. Runtime logic and th
 - Distinguish an **explicit group override** from a value merely present in an already-resolved/effective group object. An inherited global value must not accidentally masquerade as a group override and mask a more specific feature/profile setting.
 - When a bug is caused by runtime/WebUI drift, fix the shared contract and add a regression that would have caught the divergence; do not patch only the visible label or only the runtime branch.
 - Before merging, explicitly verify every affected configuration surface. If a surface is intentionally unaffected, record why in the PR/test evidence rather than assuming it is synchronized.
+
+## 11. Persistent data lifecycle and disk safety
+
+- Every new persistent writer must classify its data (regenerable cache, business truth, audit, credentials, recovery artifacts), document ownership, estimate write amplification and growth, and define retention, size/admission bounds, bounded reclamation and low-space behavior. TTL on reads alone is not reclamation.
+- Preserve live business results when optional cache or telemetry persistence fails. Never let a cleanup scheduler increase upstream login/query traffic. Measure actual containing volumes and distinguish allocated/logical/physical bytes and incomplete measurements.
+- Do not purge database recovery logs, compact tables, delete current/resumable deployment artifacts, backups, credentials, or unique business records automatically without independently verified ownership, recovery requirements and an authorized retention policy.
+- Regression coverage must exercise stale data, capacity admission, concurrent maintenance, disk pressure, partial failures and preservation of protected artifacts. A new runtime module must be included in the immutable V3 source manifest, and production acceptance is not implied by CI.

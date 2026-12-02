@@ -24,6 +24,7 @@ from lanzou_update_push_api_server.control_ui import (
     render_watchers_page,
 )
 from lanzou_update_push_api_server.lolban_console import render_lolban_console_page
+from lanzou_update_push_api_server.control_ui.pages import render_storage_governance_page
 from lanzou_update_push_api_server.parser_center_ui_guard import render_parser_center_page
 
 
@@ -37,6 +38,9 @@ def extract_scripts(html: str) -> list[str]:
 
 try:
     html = render_overview_page()
+    storage_html = render_storage_governance_page()
+    if 'storageRows' not in storage_html or '/storage-governance' not in html:
+        raise ValueError('storage governance navigation or page missing')
     console_script = (ASSET_DIRECTORY / "console.js").read_text(encoding="utf-8")
     operations_script_path = ASSET_DIRECTORY / "operations.js"
     operations_script = operations_script_path.read_text(encoding="utf-8")
@@ -88,6 +92,7 @@ if 'href="/legacy-ui"' in html or "旧版入口" in html or "旧版控制台" in
 
 required_console_endpoints = [
     "/admin/overview",
+    "/admin/storage-governance",
     "/admin/query-console/lolban",
     "/admin/audit?limit=10",
     "/admin/logs",

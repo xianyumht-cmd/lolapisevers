@@ -35,9 +35,10 @@ class V3ReleaseArtifactWinPS51Tests(unittest.TestCase):
             "[string]$TargetSourceRoot",
             "scripts\\Generate-BuildInfo.ps1",
             "Generated build-info does not attest the clean target commit.",
-            "Generated build-info must contain 119 clean runtime source entries.",
+            "Generated build-info must contain 120 clean runtime source entries.",
             "services/lolban_service.py",
             "services/api_parser_center.py",
+            "services/storage_governance.py",
             'Generated build-info has an incorrect api_parser_center.py hash.',
             'Join-Path $payloadRoot "build-info.json"',
         ):
@@ -48,11 +49,12 @@ class V3ReleaseArtifactWinPS51Tests(unittest.TestCase):
         self.assertIn('-TargetSourceRoot "$pwd\\candidate-v3"', text)
         for marker in (
             'payload\\build-info.json',
-            "V3 payload build-info must contain exactly 119 runtime source entries.",
+            "V3 payload build-info must contain exactly 120 runtime source entries.",
             "V3 payload build-info does not attest a clean 40-character target commit.",
             "V3 build-info lolban_service.py hash does not match the immutable target source.",
             "services/api_parser_center.py",
             "V3 build-info api_parser_center.py hash does not match the immutable target source.",
+            "V3 build-info storage_governance.py hash does not match the immutable target source.",
         ):
             self.assertIn(marker, text)
 

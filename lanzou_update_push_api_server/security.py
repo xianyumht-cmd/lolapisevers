@@ -24,6 +24,7 @@ PUBLIC_PATHS = {
     "/api-debugger",
     "/logs",
     "/service-quality",
+    "/storage-governance",
     "/diagnostics",
     "/system",
     "/lol-patch",

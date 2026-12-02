@@ -523,7 +523,60 @@
     window.setInterval(() => { if (!document.hidden) refreshQuality(); }, 30000);
   }
 
+  function storageBytes(value) {
+    return value == null || !Number.isFinite(Number(value)) ? '—' :
+      (Number(value) / 1048576).toFixed(2) + ' MiB';
+  }
+
+  async function refreshStorage() {
+    if (state.loading) return;
+    state.loading = true;
+    const button = $('refreshButton');
+    button.disabled = true;
+    try {
+      const data = await api('/admin/storage-governance');
+      const snapshot = data.snapshot || {};
+      const binlog = data.binlog || {};
+      const labels = {image_cache:'图片缓存', upstream_snapshots:'上游快照', logs:'日志',
+        updates:'更新暂存', deployment_backups:'部署备份', diagnostics:'诊断文件',
+        service_quality:'体验采集 SQLite', contact_risk:'举报业务 SQLite'};
+      setText('storageFree', storageBytes(data.project_volume?.free));
+      setText('storageSnapshot', snapshot.data_bytes == null || snapshot.index_bytes == null ? '—' :
+        storageBytes(Number(snapshot.data_bytes) + Number(snapshot.index_bytes)));
+      setText('storageBinlog', storageBytes(binlog.bytes));
+      setText('storageState', ({ok:'最近采集', stale:'采集已过期', unavailable:'尚未采集'})[data.state] || '未知');
+      qualityRows('storageRows', Object.entries(data.assets || {}).map(([key,item]) =>
+        [labels[key] || key, storageBytes(item.bytes), item.files, storageBytes(item.volume?.free),
+         item.complete ? '完整' : '不完整']), 5);
+      qualityRows('storageHistory', (data.history || []).slice().reverse().map(item =>
+        [qualityTime(item.hour), storageBytes(item.project_volume_free), storageBytes(item.snapshot_data_bytes),
+         storageBytes(item.binlog_bytes)]), 4);
+      const policy = data.policy || {};
+      setText('storagePolicy', '快照可用期：' + (policy.snapshot_max_age_days ?? '—') + ' 天\n' +
+        '物理记录保留：' + (policy.snapshot_retention_days ?? '—') + ' 天\n' +
+        '行数上限：' + (policy.snapshot_max_rows ?? '—') + '\n' +
+        '新记录载荷上限：' + storageBytes(policy.snapshot_max_payload_bytes) + '\n' +
+        '图片缓存软预算：' + storageBytes(policy.image_cache_budget_bytes) + '\n' +
+        '运行日志：' + storageBytes(policy.log_max_bytes) + ' × ' + ((policy.log_backups ?? 0) + 1) + '\n' +
+        '磁盘预留：至少 ' + storageBytes(policy.minimum_free_bytes) + ' 或 ' +
+        (policy.minimum_free_percent ?? '—') + '%（取较大者）');
+      setText('storageReap', JSON.stringify({last_reap:data.last_reap, image_reap:data.image_reap, quarantine_reap:data.quarantine_reap, snapshot, binlog}, null, 2));
+      state.authPrompted = false;
+    } catch (error) {
+      setText('storageState', '读取失败，之前显示的数据不可作为当前状态');
+      if ((error.status === 401 || error.status === 403) && !state.authPrompted) {
+        state.authPrompted = true;
+        openTokenDialog('管理接口要求填写 WEBUI_ADMIN_TOKEN。');
+      }
+      showToast(error.message || '状态读取失败', 'error');
+    } finally {
+      state.loading = false;
+      button.disabled = false;
+    }
+  }
+
   async function refresh() {
+    if (document.body.dataset.consoleUi === 'storage-governance') return refreshStorage();
     if (document.body.dataset.consoleUi === 'service-quality') return refreshQuality();
     if (state.loading) return;
     state.loading = true;
@@ -632,6 +685,9 @@
     bindNavigation();
     bindTokenDialog();
     if (document.body.dataset.consoleUi === 'service-quality') bindQuality();
+    if (document.body.dataset.consoleUi === 'storage-governance') {
+      window.setInterval(() => { if (!document.hidden) refreshStorage(); }, 30000);
+    }
     $('refreshButton')?.addEventListener('click', () => {
       refresh().catch((error) => showToast(error.message || '状态读取失败', 'error'));
     });

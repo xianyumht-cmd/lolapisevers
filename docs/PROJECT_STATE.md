@@ -123,6 +123,10 @@ PR #99 已把“runtime / WebUI 配置同步”升级为仓库级强制要求：
 3. 若后续整理 16 条分群配置，先生成只读差异报告，区分 intentional override 与历史快照，再决定是否压缩覆盖。
 
 
-## Service quality implementation (task branch)
+## Service quality implementation (merged PR #121)
 
-`feat/service-quality-observability` introduces passive request telemetry, bounded SQLite history and the 6178 `/service-quality` page. The GitHub branch is not proof of production installation. The V3 source manifest count changes from 118 to 119. Real latency, resource cost, upgrade/rollback and GroupGuard delivery acceptance require the corresponding deployment evidence. Legacy GroupGuard client request IDs contain group/user identifiers and are deliberately excluded from quality storage; only UUIDv4 client IDs are retained. API-generated request IDs and optional delivery timing remain available to callers.
+`feat/service-quality-observability` introduces passive request telemetry, bounded SQLite history and the 6178 `/service-quality` page. Merged as 9b4a0cf56a22; V3 Release lolapi-9b4a0cf56a22 published. The owner identified 4e86369c2fd2 as the incident production build; the subsequent upgrade is not yet independently verified. The V3 source manifest count changes from 118 to 119. Real latency, resource cost, upgrade/rollback and GroupGuard delivery acceptance require the corresponding deployment evidence. Legacy GroupGuard client request IDs contain group/user identifiers and are deliberately excluded from quality storage; only UUIDv4 client IDs are retained. API-generated request IDs and optional delivery timing remain available to callers.
+
+## LAPI-DLM-001 (Issue #123)
+
+Owner-reported incident at 2026-12-02 08:10 UTC+8: 3.2 GB storage growth; actual MySQL allocation and binlog composition remain unverified. The database implementation was unchanged between 4e86369c2fd2 and 9b4a0cf56a22. The task branch feat/data-lifecycle-governance implements bounded cache admission/reaping, disk guard, telemetry cleanup, asset inventory and 6178 storage page. V3 source count is 120. CI and runtime acceptance must be tracked in Issue #123; do not equate code changes with recovered physical space. Production binlog policy, backup/restore objectives and any full-history reclamation require owner evidence and authorization.
