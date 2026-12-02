@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from core.storage_paths import PROJECT_ROOT
+
 
 _SENSITIVE_QUERY_KEYS = {
     "access_token",
@@ -40,8 +42,6 @@ def _mask_sensitive_url(value: str) -> str:
     ]
     return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(pairs), parts.fragment))
 
-
-from core.storage_paths import PROJECT_ROOT
 
 PACKAGE_DIR = PROJECT_ROOT / "lanzou_update_push_api_server"
 DEFAULT_CONFIG_PATH = PACKAGE_DIR / "config.json"

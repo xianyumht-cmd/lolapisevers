@@ -562,7 +562,7 @@
       setText('storageState', ({ok:'最近采集', stale:'采集已过期', unavailable:'尚未采集'})[data.state] || '未知');
       qualityRows('storageRows', Object.entries(data.assets || {}).map(([key,item]) =>
         [labels[key] || key, item.path || '—', storageBytes(item.bytes), item.files, storageBytes(item.volume?.free),
-         item.complete ? '完整' : '不完整']), 6);
+         item.exists === false ? '不存在' : (item.complete ? '完整' : '不完整')]), 6);
       qualityRows('storageHistory', (data.history || []).slice().reverse().map(item =>
         [qualityTime(item.hour), storageBytes(item.project_volume_free), storageBytes(item.snapshot_data_bytes),
          storageBytes(item.binlog_bytes)]), 4);

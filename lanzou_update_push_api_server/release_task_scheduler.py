@@ -209,7 +209,9 @@ def _is_verified_helper_command(command: Any) -> tuple[bool, Path | None]:
         return False, None
     try:
         helper_resolved = helper.resolve()
-        if not any(helper_resolved.is_relative_to(root) for root in core.staging_roots()):
+        if not any(helper_resolved.parent.parent == root and
+                   re.fullmatch(r"release-[0-9]+-[0-9a-f]{12}", helper_resolved.parent.name)
+                   for root in core.staging_roots()):
             return False, None
     except (OSError, RuntimeError, ValueError):
         return False, None

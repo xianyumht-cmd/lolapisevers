@@ -660,6 +660,7 @@ def _run_update() -> dict[str, Any]:
         downloaded_bytes=0,
         progress_percent=0,
         download_errors=[],
+        staging="",
     )
     token = core._read_token()
     release = core._request_json(core.LATEST_RELEASE_URL, token)
@@ -701,7 +702,8 @@ def _run_update() -> dict[str, Any]:
     release_id = str(release.get("id") or int(time.time()))
     staging = core._release_staging(release_id, target, zip_name, reset=_RESET_EVENT.is_set())
     core._prepare_staging(staging)
-    _write_runtime_state(status="running", phase="metadata_verified", staging=str(staging))
+    _write_runtime_state(status="running", phase="metadata_verified",
+                         message="已选定更新暂存目录", staging=str(staging))
     zip_path = staging / zip_name
     part_path = zip_path.with_suffix(zip_path.suffix + ".part")
     # Never sweep legacy history during the transition; only the chosen active root.

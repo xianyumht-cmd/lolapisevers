@@ -225,16 +225,38 @@ try {
 
     # The first DLM-002 upgrade is launched by an older updater. Its helper
     # supplies neither root, so patch the exact immutable V3 defaults as well.
-    $rootPatches = @(
-        @('    $BackupRoot = Join-Path $parent "$leaf.deploy-backups"', '    $BackupRoot = Join-Path (Join-Path $parent "$leaf-data") "backups"'),
-        @('    $CandidateRoot = Join-Path $parent "$leaf.deploy-candidates"', '    $CandidateRoot = Join-Path (Join-Path $parent "$leaf-data") "candidates"')
-    )
-    foreach ($pair in $rootPatches) {
-        if ([regex]::Matches($deployText, [regex]::Escape($pair[0])).Count -ne 1) {
-            throw "Deployment storage root patch anchor was not unique."
+    $oldRootBlock = @'
+if (-not $BackupRoot) {
+    $BackupRoot = Join-Path $parent "$leaf.deploy-backups"
+}
+if (-not $CandidateRoot) {
+    $CandidateRoot = Join-Path $parent "$leaf.deploy-candidates"
+}
+'@
+    $newRootBlock = @'
+$deploymentDataHome = Join-Path $parent "$leaf-data"
+if (-not $BackupRoot -or -not $CandidateRoot) {
+    foreach ($storagePath in @($deploymentDataHome, (Join-Path $deploymentDataHome "backups"), (Join-Path $deploymentDataHome "candidates"))) {
+        if (Test-Path -LiteralPath $storagePath) {
+            $storageItem = Get-Item -LiteralPath $storagePath -Force -ErrorAction Stop
+            if (-not $storageItem.PSIsContainer -or ($storageItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Default deployment storage path must be a normal directory: $storagePath"
+            }
         }
-        $deployText = $deployText.Replace($pair[0], $pair[1])
     }
+}
+if (-not $BackupRoot) {
+    $BackupRoot = Join-Path $deploymentDataHome "backups"
+}
+if (-not $CandidateRoot) {
+    $CandidateRoot = Join-Path $deploymentDataHome "candidates"
+}
+'@
+    $oldRootBlock = $oldRootBlock.Replace("`r`n", "`n").TrimEnd()
+    if ([regex]::Matches($deployText, [regex]::Escape($oldRootBlock)).Count -ne 1) {
+        throw "Deployment storage root patch anchor was not unique."
+    }
+    $deployText = $deployText.Replace($oldRootBlock, $newRootBlock.Replace("`r`n", "`n").TrimEnd())
 
     $bootstrapAnchor = '    $bootstrapPython = Resolve-BootstrapPython -Root $ProjectRoot'
     if ([regex]::Matches($deployText, [regex]::Escape($bootstrapAnchor)).Count -ne 1) {

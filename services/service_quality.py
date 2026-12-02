@@ -22,9 +22,8 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 
-from services.storage_governance import MIB, disk_state
-
 from core.storage_paths import LOCAL_DATA
+from services.storage_governance import MIB, disk_state
 
 DB_PATH = LOCAL_DATA / "service-quality.db"
 LOG = logging.getLogger(__name__)

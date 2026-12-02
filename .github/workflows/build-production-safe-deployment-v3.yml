@@ -209,6 +209,10 @@ jobs:
             throw "V3 embedded revision mismatch."
           }
 
+          $deployerText = Get-Content -LiteralPath (Join-Path $manifestFile.Directory.FullName "Deploy-FullBugRepairSafe.ps1") -Raw -Encoding UTF8
+          foreach ($marker in @('$deploymentDataHome = Join-Path $parent "$leaf-data"', '$BackupRoot = Join-Path $deploymentDataHome "backups"', '$CandidateRoot = Join-Path $deploymentDataHome "candidates"', 'Default deployment storage path must be a normal directory')) {
+            if (-not $deployerText.Contains($marker)) { throw "V3 deployment storage marker missing: $marker" }
+          }
           $buildInfoPath = Join-Path $manifestFile.Directory.FullName "payload\build-info.json"
           if (-not (Test-Path -LiteralPath $buildInfoPath -PathType Leaf)) {
             throw "V3 payload build-info.json is missing."
