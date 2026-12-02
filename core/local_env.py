@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import MutableMapping
 
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+from core.storage_paths import PROJECT_ROOT
 DEFAULT_LOCAL_ENV_PATH = PROJECT_ROOT / "ops" / "app_env.local.ps1"
 _ENV_LINE_RE = re.compile(
     r"^\s*\$env:(?P<key>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?P<value>.*?)\s*$"

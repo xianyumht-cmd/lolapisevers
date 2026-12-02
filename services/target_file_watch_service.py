@@ -23,7 +23,7 @@ from lanzou_update_push_api_server.providers import (
 )
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+from core.storage_paths import PROJECT_ROOT
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config" / "target-file-watch.json"
 DEFAULT_STATE_PATH = PROJECT_ROOT / "data" / "target-file-watch-state.json"
 STATE_VERSION = 1

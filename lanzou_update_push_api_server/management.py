@@ -21,7 +21,7 @@ from .config import DEFAULT_CONFIG_PATH, DEFAULT_STATE_PATH, AppConfig, load_con
 from .state_recovery import recover_state_file
 
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+from core.storage_paths import PROJECT_ROOT
 APP_ENV_PATH = PROJECT_ROOT / "ops" / "app_env.local.ps1"
 APP_ENV_EXAMPLE_PATH = PROJECT_ROOT / "ops" / "app_env.example.ps1"
 LOGS_DIR = PROJECT_ROOT / "logs"

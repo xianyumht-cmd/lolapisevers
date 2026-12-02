@@ -24,7 +24,9 @@ from pathlib import Path
 
 from services.storage_governance import MIB, disk_state
 
-DB_PATH = Path(__file__).resolve().parents[1] / "data" / "service-quality.db"
+from core.storage_paths import LOCAL_DATA
+
+DB_PATH = LOCAL_DATA / "service-quality.db"
 LOG = logging.getLogger(__name__)
 FEATURES = frozenset({"battle", "shard", "aram", "lolban", "dynamic", "scammer", "peer", "unknown"})
 ROUTES = {

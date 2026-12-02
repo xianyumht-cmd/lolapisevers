@@ -13,9 +13,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from logging.handlers import RotatingFileHandler
 
-from core.storage_paths import asset_paths, layout_summary, update_home, update_control_home
-
-ROOT = Path(__file__).resolve().parents[1]
+from core.storage_paths import (PROJECT_ROOT as ROOT, asset_paths, layout_summary,
+                                update_home, update_control_home)
 MIB = 1024 * 1024
 GIB = 1024 * MIB
 SNAPSHOT_MAX_AGE_DAYS = 7
@@ -218,7 +217,7 @@ def inventory() -> dict:
     for label, path in paths.items():
         suffixes = ("", "-wal", "-shm") if label in {"service_quality", "contact_risk"} else ("",)
         items = [directory_usage(Path(str(path) + suffix)) for suffix in suffixes]
-        result[label] = {"path": str(path), "bytes": sum(x["bytes"] for x in items),
+        result[label] = {"path": str(path), "exists": path.exists(), "bytes": sum(x["bytes"] for x in items),
                          "files": sum(x["files"] for x in items),
                          "complete": all(x["complete"] for x in items),
                          "volume": disk_state(path)}

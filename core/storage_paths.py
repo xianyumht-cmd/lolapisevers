@@ -122,7 +122,7 @@ def asset_paths() -> dict[str, Path]:
             if (PROJECT_ROOT / "config" / "dynamic-query-providers.json").is_file()
             else (PROJECT_ROOT / "config" / "dynamic-query-providers.default.json")),
         "main_config": PROJECT_ROOT / "ops" / "app_env.local.ps1",
-        "monitor_config": configured_path("LANZOU_MONITOR_CONFIG", PROJECT_ROOT / "lanzou_update_push_api_server" / "config.json"),
+        "monitor_config": Path(os.getenv("LANZOU_MONITOR_CONFIG") or PROJECT_ROOT / "lanzou_update_push_api_server" / "config.json").resolve(),
         "so1_session": PROJECT_ROOT / ".so1_state.json",
         "so1_token": PROJECT_ROOT / ".so1_token.txt",
         "browser_runtime": configured_path("PLAYWRIGHT_BROWSERS_PATH", PROJECT_ROOT / "ms-playwright"),
