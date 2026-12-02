@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+from core.storage_paths import PROJECT_ROOT
 DEFAULT_SNAPSHOT_ROOT = PROJECT_ROOT / "data" / "upstream_snapshots"
 SNAPSHOT_SCHEMA_VERSION = 1
 _SOURCE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")

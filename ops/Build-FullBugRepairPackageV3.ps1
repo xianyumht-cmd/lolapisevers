@@ -75,11 +75,11 @@ try {
         throw "Generated build-info does not attest the clean target commit."
     }
     if (
-        [int]$buildInfo.source_manifest.file_count -ne 120 -or
-        @($buildInfo.source_manifest.files).Count -ne 120 -or
+        [int]$buildInfo.source_manifest.file_count -ne 121 -or
+        @($buildInfo.source_manifest.files).Count -ne 121 -or
         $buildInfo.source_manifest.tracked_runtime_dirty -ne $false
     ) {
-        throw "Generated build-info must contain 120 clean runtime source entries."
+        throw "Generated build-info must contain 121 clean runtime source entries."
     }
     $serviceEntry = @(
         $buildInfo.source_manifest.files |
@@ -112,6 +112,11 @@ try {
     $targetStoragePath = Join-Path $TargetSourceRoot "services\storage_governance.py"
     if (-not $storageEntry -or "$($storageEntry.sha256)".ToLowerInvariant() -ne (Get-Sha256 $targetStoragePath)) {
         throw "Generated build-info is missing or mismatches services/storage_governance.py."
+    }
+    $pathEntry = @($buildInfo.source_manifest.files | Where-Object { "$($_.path)" -eq "core/storage_paths.py" }) | Select-Object -First 1
+    $targetPathModule = Join-Path $TargetSourceRoot "core\storage_paths.py"
+    if (-not $pathEntry -or "$($pathEntry.sha256)".ToLowerInvariant() -ne (Get-Sha256 $targetPathModule)) {
+        throw "Generated build-info is missing or mismatches core/storage_paths.py."
     }
     Write-Host "Generated target build-info: commit=$TargetCommit files=$($buildInfo.source_manifest.file_count)"
 
@@ -217,6 +222,41 @@ try {
     Write-Host "Patch deployment script for explicit UTF-8 parsing"
     $deployPath = Join-Path $packageRoot "Deploy-FullBugRepairSafe.ps1"
     $deployText = (Get-Content -LiteralPath $deployPath -Raw -Encoding UTF8).Replace("`r`n", "`n")
+
+    # The first DLM-002 upgrade is launched by an older updater. Its helper
+    # supplies neither root, so patch the exact immutable V3 defaults as well.
+    $oldRootBlock = @'
+if (-not $BackupRoot) {
+    $BackupRoot = Join-Path $parent "$leaf.deploy-backups"
+}
+if (-not $CandidateRoot) {
+    $CandidateRoot = Join-Path $parent "$leaf.deploy-candidates"
+}
+'@
+    $newRootBlock = @'
+$deploymentDataHome = Join-Path $parent "$leaf-data"
+if (-not $BackupRoot -or -not $CandidateRoot) {
+    foreach ($storagePath in @($deploymentDataHome, (Join-Path $deploymentDataHome "backups"), (Join-Path $deploymentDataHome "candidates"))) {
+        if (Test-Path -LiteralPath $storagePath) {
+            $storageItem = Get-Item -LiteralPath $storagePath -Force -ErrorAction Stop
+            if (-not $storageItem.PSIsContainer -or ($storageItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Default deployment storage path must be a normal directory: $storagePath"
+            }
+        }
+    }
+}
+if (-not $BackupRoot) {
+    $BackupRoot = Join-Path $deploymentDataHome "backups"
+}
+if (-not $CandidateRoot) {
+    $CandidateRoot = Join-Path $deploymentDataHome "candidates"
+}
+'@
+    $oldRootBlock = $oldRootBlock.Replace("`r`n", "`n").TrimEnd()
+    if ([regex]::Matches($deployText, [regex]::Escape($oldRootBlock)).Count -ne 1) {
+        throw "Deployment storage root patch anchor was not unique."
+    }
+    $deployText = $deployText.Replace($oldRootBlock, $newRootBlock.Replace("`r`n", "`n").TrimEnd())
 
     $bootstrapAnchor = '    $bootstrapPython = Resolve-BootstrapPython -Root $ProjectRoot'
     if ([regex]::Matches($deployText, [regex]::Escape($bootstrapAnchor)).Count -ne 1) {

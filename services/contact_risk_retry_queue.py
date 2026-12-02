@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, Mapping, Optional
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+from core.storage_paths import PROJECT_ROOT
 DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "contact_risk.db"
 
 

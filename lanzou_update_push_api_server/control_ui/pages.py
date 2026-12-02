@@ -200,11 +200,12 @@ def render_storage_governance_page() -> str:
 </section>
 <section class="dashboard-grid">
   <article class="panel panel-span-2">
-    <header class="panel-header"><div><h2>存储资产</h2><p>不完整扫描仅显示已见下限；目录大小不等于物理磁盘占用。</p></div></header>
-    <div class="table-wrap"><table><thead><tr><th>资产</th><th>已见字节</th><th>文件数</th><th>所在卷剩余</th><th>扫描</th></tr></thead><tbody id="storageRows"></tbody></table></div>
+    <header class="panel-header"><div><h2>存储资产</h2><p>不完整扫描仅显示已见下限；目录大小不等于物理磁盘占用。重叠路径不要相加。</p></div></header>
+    <div class="table-wrap"><table><thead><tr><th>资产</th><th>实际路径</th><th>已见字节</th><th>文件数</th><th>所在卷剩余</th><th>扫描</th></tr></thead><tbody id="storageRows"></tbody></table></div>
   </article>
   <article class="panel">
     <header class="panel-header"><div><h2>生命周期策略</h2><p>当前运行策略，非可编辑配置。</p></div></header>
+    <pre id="storageLayout" class="quality-trace"></pre>
     <pre id="storagePolicy" class="quality-trace"></pre>
   </article>
   <article class="panel">

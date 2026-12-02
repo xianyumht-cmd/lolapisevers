@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import time
 import zipfile
@@ -16,6 +17,8 @@ from typing import Any
 import requests
 
 from core.build_info import load_build_info
+from core.storage_paths import (update_home, update_control_home, update_roots,
+                                select_staging, validate_staging_home, deployment_roots)
 
 
 REPOSITORY = "xianyumht-cmd/lolapisevers"
@@ -41,16 +44,10 @@ _DEFAULT_RELEASE_MIRRORS = (
 _ACTIVE_UPDATE_STATUSES = {"running", "downloading", "verifying", "extracting", "scheduling"}
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-_UPDATE_HOME = Path(
-    os.getenv("LOLAPI_UPDATE_HOME")
-    or (
-        Path(os.getenv("PROGRAMDATA") or PROJECT_ROOT.parent)
-        / "LOLDataSystem"
-        / "updates"
-    )
-).resolve()
-_TOKEN_PATH = _UPDATE_HOME / "github-release-token.txt"
-_STATE_PATH = _UPDATE_HOME / "update-state.json"
+_UPDATE_HOME = update_home()
+_CONTROL_HOME = update_control_home()
+_TOKEN_PATH = _CONTROL_HOME / "github-release-token.txt"
+_STATE_PATH = _CONTROL_HOME / "update-state.json"
 
 
 class ReleaseUpdateError(RuntimeError):
@@ -62,7 +59,46 @@ def _utc_now() -> str:
 
 
 def _ensure_home() -> None:
-    _UPDATE_HOME.mkdir(parents=True, exist_ok=True)
+    _STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+
+def staging_roots() -> tuple[Path, ...]:
+    return update_roots(_UPDATE_HOME, _STATE_PATH.parent)
+
+
+def _release_staging(release_id: str, target: str, zip_name: str, *, reset=False) -> Path:
+    try:
+        return select_staging(_UPDATE_HOME, _STATE_PATH.parent, release_id, target, zip_name, reset=reset)
+    except ValueError as exc:
+        raise ReleaseUpdateError(str(exc)) from exc
+
+
+def _prepare_staging(staging: Path) -> None:
+    # The scheduled deployer executes with SYSTEM privileges. Do not allow
+    # arbitrary reparse paths to redirect the verified staging tree.
+    try:
+        validate_staging_home(staging.parent)
+        if staging.resolve() != staging.parent.resolve() / staging.name:
+            raise ValueError("redirected release staging")
+        staging.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt" and staging.parent == _UPDATE_HOME and _UPDATE_HOME != _STATE_PATH.parent:
+            # New staging is executable by the SYSTEM task. Restrict the
+            # directory ACL before writing or trusting any package there.
+            tool = Path(os.getenv("SystemRoot") or r"C:\Windows") / "System32" / "icacls.exe"
+            for directory in (staging.parent, staging):
+                for arguments in (["/reset"], ["/inheritance:r", "/grant:r",
+                                               "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"]):
+                    result = subprocess.run([str(tool), str(directory), *arguments],
+                                            capture_output=True, timeout=15, check=False)
+                    if result.returncode:
+                        raise OSError("unable to protect new update staging")
+        # Do not let a pre-existing ZIP/partial/helper path redirect writes.
+        for item in staging.iterdir():
+            info = item.lstat()
+            if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 1024:
+                raise ValueError("reparse point in release staging")
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise ReleaseUpdateError("更新暂存目录不可用或不安全") from exc
 
 
 def _read_token() -> str:
@@ -77,7 +113,7 @@ def _read_token() -> str:
 
 def save_release_token(token: str) -> dict[str, Any]:
     value = str(token or "").strip()
-    _ensure_home()
+    _TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
     if not value:
         _TOKEN_PATH.unlink(missing_ok=True)
         env_configured = bool(os.getenv("LOLAPI_UPDATE_GITHUB_TOKEN"))
@@ -610,6 +646,9 @@ def _helper_script(deployer: Path, log_path: Path) -> str:
     project = _ps_quote(str(PROJECT_ROOT))
     deploy = _ps_quote(str(deployer))
     log = _ps_quote(str(log_path))
+    backup, candidate = deployment_roots()
+    backup_path = _ps_quote(str(backup))
+    candidate_path = _ps_quote(str(candidate))
     return f'''$ErrorActionPreference = "Stop"
 Set-StrictMode -Version 2.0
 Start-Sleep -Seconds 3
@@ -623,6 +662,8 @@ try {{
     if ($command.Parameters.ContainsKey("ProjectRoot")) {{ $invoke["ProjectRoot"] = $projectRoot }}
     if ($command.Parameters.ContainsKey("ProductionRoot")) {{ $invoke["ProductionRoot"] = $projectRoot }}
     if ($command.Parameters.ContainsKey("RepositoryRoot")) {{ $invoke["RepositoryRoot"] = $projectRoot }}
+    if ($command.Parameters.ContainsKey("BackupRoot")) {{ $invoke["BackupRoot"] = {backup_path} }}
+    if ($command.Parameters.ContainsKey("CandidateRoot")) {{ $invoke["CandidateRoot"] = {candidate_path} }}
     if ($command.Parameters.ContainsKey("BaseUrl")) {{ $invoke["BaseUrl"] = "http://127.0.0.1:5001" }}
     if ($command.Parameters.ContainsKey("Hero")) {{ $invoke["Hero"] = "阿狸" }}
     $missing = @()
@@ -663,6 +704,8 @@ def release_update_status() -> dict[str, Any]:
         if os.getenv("LOLAPI_UPDATE_GITHUB_TOKEN")
         else ("file" if _TOKEN_PATH.exists() else "none"),
         "platform_supported": os.name == "nt",
+        "update_home": str(_UPDATE_HOME),
+        "update_control_home": str(_STATE_PATH.parent),
         "update_state": state,
         "mirrors": [label for label, _prefix in _mirror_prefixes()],
     }
@@ -690,8 +733,11 @@ def release_update_status() -> dict[str, Any]:
         zip_asset, metadata_asset = _select_assets(release)
         metadata = _load_metadata(metadata_asset, token)
         target = _validate_metadata(metadata, str(zip_asset.get("name") or ""))
+        release_id = str(release.get("id") or "")
+        manual_directory = str(_release_staging(release_id, target, str(zip_asset.get("name") or ""))) if release_id else ""
         base.update(
             {
+                "manual_package_directory": manual_directory,
                 "latest_release": str(release.get("tag_name") or release.get("name") or ""),
                 "latest_release_name": str(release.get("name") or ""),
                 "published_at": str(release.get("published_at") or ""),
@@ -766,8 +812,8 @@ def start_release_update() -> dict[str, Any]:
             }
 
         release_id = str(release.get("id") or int(time.time()))
-        staging = _UPDATE_HOME / f"release-{release_id}-{target[:12]}"
-        staging.mkdir(parents=True, exist_ok=True)
+        staging = _release_staging(release_id, target, zip_name)
+        _prepare_staging(staging)
         zip_path = staging / zip_name
 
         download_source = "local-cache"

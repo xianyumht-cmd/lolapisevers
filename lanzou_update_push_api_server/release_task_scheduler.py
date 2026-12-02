@@ -160,13 +160,22 @@ def _deployment_dir_for_pid(pid: int) -> Path | None:
     if wanted <= 0:
         return None
     try:
-        candidates = list(core._UPDATE_HOME.glob(f"release-*/{_PID_FILE}"))
+        candidates = [path for root in core.staging_roots()
+                      for path in root.glob(f"release-*/{_PID_FILE}")]
     except OSError:
         return None
-    for pid_file in candidates:
-        if _read_int(pid_file) == wanted:
-            return pid_file.parent
-    return None
+    matches = [pid_file.parent for pid_file in candidates if _read_int(pid_file) == wanted]
+    # A reused PID across old/new roots must not turn an unrelated exit marker
+    # into a false completion. Prefer the exact persisted staging identity.
+    recorded = str(core._read_state().get("staging") or "")
+    if recorded:
+        try:
+            actual = Path(recorded).resolve()
+            if actual in [folder.resolve() for folder in matches]:
+                return actual
+        except (OSError, ValueError):
+            pass
+    return matches[0] if len(matches) == 1 else None
 
 
 def deployment_process_alive(pid: int) -> bool:
@@ -200,8 +209,9 @@ def _is_verified_helper_command(command: Any) -> tuple[bool, Path | None]:
         return False, None
     try:
         helper_resolved = helper.resolve()
-        update_home = core._UPDATE_HOME.resolve()
-        if not helper_resolved.is_relative_to(update_home):
+        if not any(helper_resolved.parent.parent == root and
+                   re.fullmatch(r"release-[0-9]+-[0-9a-f]{12}", helper_resolved.parent.name)
+                   for root in core.staging_roots()):
             return False, None
     except (OSError, RuntimeError, ValueError):
         return False, None

@@ -15,7 +15,7 @@ from typing import Any, Iterable, Optional
 
 from services.storage_governance import IMAGE_CACHE_BUDGET, directory_usage, optional_writes_allowed, _reparse
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+from core.storage_paths import PROJECT_ROOT
 DEFAULT_CACHE_ROOT = PROJECT_ROOT / "data" / "image-cache"
 CDRAGON_BASE = "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1"
 GTIMG_BASE = "https://game.gtimg.cn/images/lol/act/img"

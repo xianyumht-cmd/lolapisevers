@@ -23,7 +23,7 @@ from services.service_quality import measured
 from services.provider_http_transport import ProviderHttpResponse, ProviderHttpTransport
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+from core.storage_paths import PROJECT_ROOT
 DEFAULT_CATALOG_PATH = PROJECT_ROOT / "config" / "dynamic-query-providers.default.json"
 LOCAL_CATALOG_PATH = PROJECT_ROOT / "config" / "dynamic-query-providers.json"
 CATALOG_SCHEMA = "lolapi-dynamic-query-providers.v1"

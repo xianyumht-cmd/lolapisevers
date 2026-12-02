@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+from core.storage_paths import PROJECT_ROOT
 LOGS_DIR = PROJECT_ROOT / "logs"
 
 

@@ -22,9 +22,10 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 
+from core.storage_paths import LOCAL_DATA
 from services.storage_governance import MIB, disk_state
 
-DB_PATH = Path(__file__).resolve().parents[1] / "data" / "service-quality.db"
+DB_PATH = LOCAL_DATA / "service-quality.db"
 LOG = logging.getLogger(__name__)
 FEATURES = frozenset({"battle", "shard", "aram", "lolban", "dynamic", "scammer", "peer", "unknown"})
 ROUTES = {

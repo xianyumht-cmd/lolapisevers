@@ -15,7 +15,7 @@ from services.service_quality import measured
 from services.provider_http_transport import ProviderHttpTransport
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+from core.storage_paths import PROJECT_ROOT
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config" / "interface-parser-center.json"
 CONFIG_SCHEMA = "lapi-parser-center.v1"
 

@@ -539,15 +539,30 @@
       const binlog = data.binlog || {};
       const labels = {image_cache:'图片缓存', upstream_snapshots:'上游快照', logs:'日志',
         updates:'更新暂存', deployment_backups:'部署备份', diagnostics:'诊断文件',
-        service_quality:'体验采集 SQLite', contact_risk:'举报业务 SQLite'};
+        service_quality:'体验采集 SQLite', contact_risk:'举报业务 SQLite',
+        legacy_updates:'旧更新及状态目录', deployment_candidates:'部署候选',
+        legacy_deployment_backups:'历史部署备份', legacy_deployment_candidates:'历史部署候选',
+        storage_history:'存储历史', file_watch_state:'文件监控状态', file_watch_config:'文件监控配置',
+        parser_config:'解析器配置', dynamic_config:'动态接口配置', main_config:'主服务配置',
+        monitor_config:'蓝奏配置', monitor_state:'蓝奏状态', so1_session:'SO1 会话',
+        so1_token:'SO1 凭据文件', browser_runtime:'浏览器组件'};
+      const layout = data.layout || {};
+      setText('storageLayout', '项目：' + (layout.project_root || '—') + '\n' +
+        '现有业务数据：' + (layout.local_data || '—') + '\n' +
+        '新部署数据根目录：' + (layout.deployment_data_home || '—') + '\n' +
+        '新更新包：' + (layout.update_home || '—') + '\n' +
+        '兼容状态目录：' + (layout.update_control_home || '—') + '\n' +
+        '部署备份：' + (layout.backup_home || '—') + '\n' +
+        '部署候选：' + (layout.candidate_home || '—') + '\n' +
+        '旧数据保留，不自动迁移数据库或删除历史包。');
       setText('storageFree', storageBytes(data.project_volume?.free));
       setText('storageSnapshot', snapshot.data_bytes == null || snapshot.index_bytes == null ? '—' :
         storageBytes(Number(snapshot.data_bytes) + Number(snapshot.index_bytes)));
       setText('storageBinlog', storageBytes(binlog.bytes));
       setText('storageState', ({ok:'最近采集', stale:'采集已过期', unavailable:'尚未采集'})[data.state] || '未知');
       qualityRows('storageRows', Object.entries(data.assets || {}).map(([key,item]) =>
-        [labels[key] || key, storageBytes(item.bytes), item.files, storageBytes(item.volume?.free),
-         item.complete ? '完整' : '不完整']), 5);
+        [labels[key] || key, item.path || '—', storageBytes(item.bytes), item.files, storageBytes(item.volume?.free),
+         item.exists === false ? '不存在' : (item.complete ? '完整' : '不完整')]), 6);
       qualityRows('storageHistory', (data.history || []).slice().reverse().map(item =>
         [qualityTime(item.hour), storageBytes(item.project_volume_free), storageBytes(item.snapshot_data_bytes),
          storageBytes(item.binlog_bytes)]), 4);

@@ -220,6 +220,8 @@
       `目标提交: ${status?.target_commit || '-'}`,
       `部署包: ${status?.package_name || '-'}`,
       `状态: ${status?.status || 'unknown'}`,
+      `新更新目录: ${status?.update_home || '-'}`,
+      `手动放包目录: ${status?.manual_package_directory || state.staging || '-'}`,
     ];
     if (Array.isArray(status?.mirrors) && status.mirrors.length) {
       lines.push(`加速源: ${status.mirrors.join(' / ')} / GitHub`);

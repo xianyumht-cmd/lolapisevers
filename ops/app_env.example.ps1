@@ -82,3 +82,9 @@ $env:PLAYWRIGHT_BROWSERS_PATH = "D:\project2\lolapisevers\ms-playwright"
 $env:KEEPALIVE_BASE_URL = "http://127.0.0.1:5001"
 $env:KEEPALIVE_TEST_NAME = "testplayer#12345"
 $env:KEEPALIVE_TEST_REGION = "HN1"
+
+# DLM-002: optional absolute deployment artifact root, outside the checkout.
+# Default: sibling <project>-data. Do not change during an active deployment.
+# $env:LOLAPI_DATA_HOME = "D:\project2\lolapisevers-data"
+# Existing LOLAPI_UPDATE_HOME overrides both download and legacy control paths.
+# $env:LOLAPI_UPDATE_HOME = "D:\project2\lolapisevers-data\updates"

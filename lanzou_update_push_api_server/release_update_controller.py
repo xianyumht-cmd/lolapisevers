@@ -326,6 +326,9 @@ def _local_status_base(state: dict[str, Any]) -> dict[str, Any]:
         if os.getenv("LOLAPI_UPDATE_GITHUB_TOKEN")
         else ("file" if core._TOKEN_PATH.exists() else "none"),
         "platform_supported": os.name == "nt",
+        "update_home": str(core._UPDATE_HOME),
+        "update_control_home": str(core._STATE_PATH.parent),
+        "manual_package_directory": str(state.get("staging") or ""),
         "update_state": state,
         "mirrors": [label for label, _prefix in core._mirror_prefixes()],
         "latest_release": str(state.get("release") or ""),
@@ -657,6 +660,7 @@ def _run_update() -> dict[str, Any]:
         downloaded_bytes=0,
         progress_percent=0,
         download_errors=[],
+        staging="",
     )
     token = core._read_token()
     release = core._request_json(core.LATEST_RELEASE_URL, token)
@@ -696,10 +700,13 @@ def _run_update() -> dict[str, Any]:
         )
 
     release_id = str(release.get("id") or int(time.time()))
-    staging = core._UPDATE_HOME / f"release-{release_id}-{target[:12]}"
-    staging.mkdir(parents=True, exist_ok=True)
+    staging = core._release_staging(release_id, target, zip_name, reset=_RESET_EVENT.is_set())
+    core._prepare_staging(staging)
+    _write_runtime_state(status="running", phase="metadata_verified",
+                         message="已选定更新暂存目录", staging=str(staging))
     zip_path = staging / zip_name
     part_path = zip_path.with_suffix(zip_path.suffix + ".part")
+    # Never sweep legacy history during the transition; only the chosen active root.
     reap_obsolete_parts(core._UPDATE_HOME, staging)
 
     if _RESET_EVENT.is_set():
