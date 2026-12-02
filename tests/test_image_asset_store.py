@@ -24,6 +24,11 @@ def png_bytes(color=(20, 40, 60)) -> bytes:
 
 
 class ImageAssetStoreTests(unittest.TestCase):
+    def setUp(self):
+        guard = patch("services.image_asset_store.optional_writes_allowed", return_value=True)
+        guard.start()
+        self.addCleanup(guard.stop)
+
     def test_known_urls_use_stable_kind_and_numeric_id(self):
         self.assertEqual(
             classify_image_url(image_asset_url("profile", 6522)),

@@ -11,6 +11,12 @@ from services import service_quality as q
 
 
 class ServiceQualityTests(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import patch
+        guard = patch.object(q, "disk_state", return_value={"state": "ok"})
+        guard.start()
+        self.addCleanup(guard.stop)
+
     def test_semantic_result_and_privacy(self):
         trace = q.Trace("battle", "a" * 40)
         token = q._current.set(trace)
