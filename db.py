@@ -1,12 +1,19 @@
 import logging
+import hashlib
 import json
 import re
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
 import pymysql
 from pymysql.cursors import DictCursor
+
+from services.storage_governance import (
+    SNAPSHOT_DELETE_BATCH, SNAPSHOT_MAX_BYTES, SNAPSHOT_MAX_ROWS,
+    SNAPSHOT_RETENTION_DAYS, disk_state, optional_writes_allowed,
+)
 
 
 class Database:
@@ -38,7 +45,7 @@ class Database:
         self._ensure_database_and_tables()
 
     @contextmanager
-    def _connection(self, with_db: bool = True):
+    def _connection(self, with_db: bool = True, *, timeout: Optional[int] = None):
         """提供数据库连接上下文。"""
         conn = pymysql.connect(
             host=self.host,
@@ -49,6 +56,8 @@ class Database:
             charset=self.charset,
             autocommit=True,
             cursorclass=DictCursor,
+            **({"connect_timeout": timeout, "read_timeout": timeout, "write_timeout": timeout}
+               if timeout is not None else {}),
         )
         try:
             yield conn
@@ -323,8 +332,15 @@ class Database:
         ts = updated_at or datetime.now()
         pretty_text = json.dumps(payload_pretty, ensure_ascii=False)
         raw_text = json.dumps(payload_raw, ensure_ascii=False) if payload_raw is not None else None
-        with self._connection() as conn:
+        if (len(pretty_text.encode("utf-8")) + len((raw_text or "").encode("utf-8"))
+                > SNAPSHOT_MAX_BYTES or not optional_writes_allowed()):
+            return
+        with self._connection(timeout=3) as conn:
             with conn.cursor() as cur:
+                if not self._snapshot_lock(cur):
+                    return
+                if self._snapshot_row_count(cur) >= SNAPSHOT_MAX_ROWS:
+                    return
                 cur.execute(
                     """
                     INSERT INTO cross_query_snapshots
@@ -340,9 +356,79 @@ class Database:
                     (query_name, region, display_name, pretty_text, raw_text, 1 if is_success else 0, ts),
                 )
 
+    def _snapshot_lock(self, cur) -> bool:
+        # Server-scoped lock serializes quota admission and reaping across processes.
+        # This connection owns it; closing the connection releases it.
+        lock_name = "lapi-snapshot-" + hashlib.sha256(self.database.encode()).hexdigest()[:40]
+        cur.execute("SELECT GET_LOCK(%s, 0) AS acquired", (lock_name,))
+        return bool((cur.fetchone() or {}).get("acquired"))
+
+    @staticmethod
+    def _snapshot_row_count(cur) -> int:
+        cur.execute(
+            "SELECT COUNT(*) AS n FROM (SELECT id FROM cross_query_snapshots LIMIT %s) AS bounded",
+            (SNAPSHOT_MAX_ROWS + 1,),
+        )
+        return int(cur.fetchone()["n"])
+
+    def reap_cross_snapshots(self) -> dict:
+        """Delete only this regenerable cache, at most two small autocommit batches."""
+        with self._connection(timeout=3) as conn:
+            with conn.cursor() as cur:
+                if not self._snapshot_lock(cur):
+                    return {"state": "busy", "deleted": 0}
+                volume = disk_state(Path(__file__).resolve().parent)
+                if volume["state"] in {"critical", "unknown"}:
+                    return {"state": "deferred_disk", "deleted": 0}
+                cur.execute("SET SESSION innodb_lock_wait_timeout=2")
+                cutoff = datetime.now() - timedelta(days=SNAPSHOT_RETENTION_DAYS)
+                cur.execute(
+                    "DELETE FROM cross_query_snapshots WHERE updated_at < %s "
+                    "ORDER BY updated_at, id LIMIT %s", (cutoff, SNAPSHOT_DELETE_BATCH),
+                )
+                deleted = cur.rowcount
+                count = self._snapshot_row_count(cur)
+                if count >= SNAPSHOT_MAX_ROWS:
+                    cur.execute(
+                        "DELETE FROM cross_query_snapshots ORDER BY updated_at, id LIMIT %s",
+                        (SNAPSHOT_DELETE_BATCH,),
+                    )
+                    deleted += cur.rowcount
+                    count = self._snapshot_row_count(cur)
+                return {"state": "ok", "deleted": deleted, "rows_at_most": count,
+                        "row_count_capped": count > SNAPSHOT_MAX_ROWS}
+
+    def snapshot_storage_status(self) -> dict:
+        """Metadata only. TABLE_ROWS and allocated bytes are estimates in InnoDB."""
+        with self._connection(timeout=3) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT TABLE_ROWS AS estimated_rows, DATA_LENGTH AS data_bytes, "
+                    "INDEX_LENGTH AS index_bytes, DATA_FREE AS free_bytes "
+                    "FROM information_schema.TABLES WHERE TABLE_SCHEMA=%s "
+                    "AND TABLE_NAME='cross_query_snapshots'", (self.database,),
+                )
+                return cur.fetchone() or {}
+
+    def binlog_storage_status(self) -> dict:
+        """Read-only diagnostics; missing privileges must remain unknown."""
+        result = {}
+        with self._connection(timeout=3) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SHOW VARIABLES WHERE Variable_name IN "
+                            "('version','log_bin','binlog_expire_logs_seconds','expire_logs_days')")
+                result["variables"] = {row["Variable_name"]: row["Value"] for row in cur.fetchall()}
+                try:
+                    cur.execute("SHOW BINARY LOGS")
+                    rows = cur.fetchall()
+                    result.update(bytes=sum(int(row["File_size"]) for row in rows), files=len(rows))
+                except pymysql.MySQLError:
+                    result.update(bytes=None, files=None)
+        return result
+
     def get_cross_snapshot(self, *, query_name: str, region: str) -> Optional[Dict[str, Any]]:
         """读取跨区查询最近快照。"""
-        with self._connection() as conn:
+        with self._connection(timeout=3) as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
