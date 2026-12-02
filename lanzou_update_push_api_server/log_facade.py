@@ -26,9 +26,11 @@ def log_files() -> dict[str, Path]:
             LOGS_DIR / "service.stderr.log",
         ),
         "main_stdout": LOGS_DIR / "main_api.stdout.log",
-        "main_stderr": _pick_existing(LOGS_DIR / "main_api.runtime.log", LOGS_DIR / "main_api.stderr.log"),
+        "main_stderr": LOGS_DIR / "main_api.stderr.log",
+        "main_runtime": LOGS_DIR / "main_api.runtime.log",
         "lanzou_stdout": LOGS_DIR / "lanzou_monitor.stdout.log",
-        "lanzou_stderr": _pick_existing(LOGS_DIR / "lanzou_monitor.runtime.log", LOGS_DIR / "lanzou_monitor.stderr.log"),
+        "lanzou_stderr": LOGS_DIR / "lanzou_monitor.stderr.log",
+        "lanzou_runtime": LOGS_DIR / "lanzou_monitor.runtime.log",
         "keepalive": LOGS_DIR / "keepalive.log",
         "server": LOGS_DIR / "server.log",
     }
@@ -66,11 +68,20 @@ def read_log(name: str, lines: int = 200, search: str = "") -> dict[str, Any]:
 
     needle = search.casefold().strip()
     selected: deque[str] = deque(maxlen=limit)
-    with path.open("r", encoding="utf-8-sig", errors="replace") as handle:
-        for line in handle:
-            if needle and needle not in line.casefold():
-                continue
-            selected.append(line.rstrip("\r\n"))
+    # Bound bytes as well as lines: a single long-running legacy log can be GBs.
+    with path.open("rb") as handle:
+        handle.seek(0, 2)
+        size = handle.tell()
+        start = max(0, size - 2 * 1024 * 1024)
+        handle.seek(start)
+        content = handle.read(2 * 1024 * 1024)
+    if start:
+        # Drop the first potentially partial record without reading beyond the budget.
+        content = content.partition(b"\n")[2]
+    for line in content.decode("utf-8-sig", errors="replace").splitlines():
+        if needle and needle not in line.casefold():
+            continue
+        selected.append(line)
 
     return {
         "ok": True,
@@ -78,4 +89,5 @@ def read_log(name: str, lines: int = 200, search: str = "") -> dict[str, Any]:
         "path": str(path),
         "exists": True,
         "content": "\n".join(selected),
+        "truncated": bool(start),
     }

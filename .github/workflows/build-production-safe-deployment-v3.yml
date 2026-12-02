@@ -223,10 +223,10 @@ jobs:
             throw "V3 payload build-info does not attest a clean 40-character target commit."
           }
           if (
-            [int]$buildInfo.source_manifest.file_count -ne 119 -or
-            @($buildInfo.source_manifest.files).Count -ne 119
+            [int]$buildInfo.source_manifest.file_count -ne 120 -or
+            @($buildInfo.source_manifest.files).Count -ne 120
           ) {
-            throw "V3 payload build-info must contain exactly 119 runtime source entries."
+            throw "V3 payload build-info must contain exactly 120 runtime source entries."
           }
           $buildInfoManifestEntry = @(
             $manifest.files |
@@ -268,6 +268,15 @@ jobs:
           $targetQualityHash = (Get-FileHash -LiteralPath $targetQualityPath -Algorithm SHA256).Hash.ToLowerInvariant()
           if ("$($qualityEntry.sha256)".ToLowerInvariant() -ne $targetQualityHash) {
             throw "V3 build-info service_quality.py hash does not match the immutable target source."
+          }
+          $storageEntry = @($buildInfo.source_manifest.files | Where-Object { "$($_.path)" -eq "services/storage_governance.py" }) | Select-Object -First 1
+          $targetStoragePath = Join-Path $pwd "candidate-v3\services\storage_governance.py"
+          if (-not $storageEntry -or -not (Test-Path -LiteralPath $targetStoragePath -PathType Leaf)) {
+            throw "V3 build-info does not include the target services/storage_governance.py."
+          }
+          $targetStorageHash = (Get-FileHash -LiteralPath $targetStoragePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ("$($storageEntry.sha256)".ToLowerInvariant() -ne $targetStorageHash) {
+            throw "V3 build-info storage_governance.py hash does not match the immutable target source."
           }
 
           foreach ($flag in @(

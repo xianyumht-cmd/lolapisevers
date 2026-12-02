@@ -44,7 +44,7 @@ async def lifespan(app: FastAPI):
 
     if ctx is not None:
         try:
-            storage_worker = StorageWorker(ctx)
+            storage_worker = StorageWorker(ctx, build=app.state.build_info.get("commit_sha"))
             storage_worker.start()
         except Exception as exc:
             logger.warning("storage worker startup failed: %s", type(exc).__name__)

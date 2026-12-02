@@ -149,8 +149,8 @@ def reap_obsolete_parts(home: Path, current: Path, now=None) -> dict:
     now = time.time() if now is None else now
     removed = reclaimed = 0
     try:
-        for folder in home.iterdir():
-            if removed >= 20:
+        for index, folder in enumerate(home.iterdir()):
+            if removed >= 20 or index >= 5000:
                 break
             match = re.fullmatch(r"release-[0-9]+-([0-9a-f]{12})", folder.name)
             if not match or folder == current:
@@ -182,8 +182,8 @@ def reap_snapshot_quarantine(root: Path, now=None) -> dict:
     try:
         if _reparse(root.lstat()):
             return {"files": 0, "bytes": 0}
-        for path in root.iterdir():
-            if removed >= 100:
+        for index, path in enumerate(root.iterdir()):
+            if removed >= 100 or index >= 5000:
                 break
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\.bad\.[0-9]{8}T[0-9]{12}Z\.json", path.name):
                 continue
@@ -258,8 +258,9 @@ def _write_status(path: Path, state: dict) -> None:
 
 class StorageWorker:
     """One API-owned background maintenance loop; no database/server global mutation."""
-    def __init__(self, context, *, path=None):
+    def __init__(self, context, *, path=None, build=None):
         self.context = context
+        self.build = build if isinstance(build, str) and re.fullmatch(r'[0-9a-f]{40}', build) else 'unknown'
         self.path = STATUS_PATH if path is None else Path(path)
         self.stop_event = threading.Event()
         self.thread = None
@@ -305,7 +306,7 @@ class StorageWorker:
                  "snapshot_data_bytes": snapshot.get("data_bytes"),
                  "binlog_bytes": binlog.get("bytes")}
         self.history = [item for item in self.history if item["hour"] != point["hour"]][-167:] + [point]
-        return {"timestamp": now, "assets": assets, "snapshot": snapshot, "binlog": binlog,
+        return {"timestamp": now, "build": self.build, "assets": assets, "snapshot": snapshot, "binlog": binlog,
                 "last_reap": self.last_reap, "image_reap": image_reap, "quarantine_reap": quarantine,
                 "history": self.history,
                 "project_volume": disk_state(ROOT)}

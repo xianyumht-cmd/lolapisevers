@@ -556,9 +556,11 @@
         '物理记录保留：' + (policy.snapshot_retention_days ?? '—') + ' 天\n' +
         '行数上限：' + (policy.snapshot_max_rows ?? '—') + '\n' +
         '新记录载荷上限：' + storageBytes(policy.snapshot_max_payload_bytes) + '\n' +
+        '图片缓存软预算：' + storageBytes(policy.image_cache_budget_bytes) + '\n' +
+        '运行日志：' + storageBytes(policy.log_max_bytes) + ' × ' + ((policy.log_backups ?? 0) + 1) + '\n' +
         '磁盘预留：至少 ' + storageBytes(policy.minimum_free_bytes) + ' 或 ' +
         (policy.minimum_free_percent ?? '—') + '%（取较大者）');
-      setText('storageReap', JSON.stringify({last_reap:data.last_reap, snapshot, binlog}, null, 2));
+      setText('storageReap', JSON.stringify({last_reap:data.last_reap, image_reap:data.image_reap, quarantine_reap:data.quarantine_reap, snapshot, binlog}, null, 2));
       state.authPrompted = false;
     } catch (error) {
       setText('storageState', '读取失败，之前显示的数据不可作为当前状态');
