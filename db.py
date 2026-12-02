@@ -11,7 +11,7 @@ import pymysql
 from pymysql.cursors import DictCursor
 
 from services.storage_governance import (
-    SNAPSHOT_DELETE_BATCH, SNAPSHOT_MAX_BYTES, SNAPSHOT_MAX_ROWS,
+    MIB, SNAPSHOT_DELETE_BATCH, SNAPSHOT_MAX_BYTES, SNAPSHOT_MAX_ROWS,
     SNAPSHOT_RETENTION_DAYS, disk_state, optional_writes_allowed,
 )
 
@@ -401,22 +401,48 @@ class Database:
                     return {"state": "deferred_disk", "deleted": 0, "volume": volume}
                 cur.execute("SET SESSION innodb_lock_wait_timeout=2")
                 cutoff = datetime.now() - timedelta(days=SNAPSHOT_RETENTION_DAYS)
-                cur.execute(
-                    "DELETE FROM cross_query_snapshots WHERE updated_at < %s "
-                    "ORDER BY updated_at, id LIMIT %s", (cutoff, SNAPSHOT_DELETE_BATCH),
-                )
-                deleted = cur.rowcount
+                deleted, expired_backlog, oversized = self._delete_snapshot_batch(cur, cutoff)
                 count = self._snapshot_row_count(cur)
-                if count >= SNAPSHOT_MAX_ROWS:
-                    cur.execute(
-                        "DELETE FROM cross_query_snapshots ORDER BY updated_at, id LIMIT %s",
-                        (SNAPSHOT_DELETE_BATCH,),
-                    )
-                    deleted += cur.rowcount
+                if count >= SNAPSHOT_MAX_ROWS and volume["state"] == "ok":
+                    more, _, extra_oversized = self._delete_snapshot_batch(cur)
+                    deleted += more
+                    oversized += extra_oversized
                     count = self._snapshot_row_count(cur)
                 return {"state": "ok", "deleted": deleted, "bounded_row_count": count,
                         "row_count_capped": count > SNAPSHOT_MAX_ROWS, "volume": volume,
-                        "backlog": deleted >= SNAPSHOT_DELETE_BATCH}
+                        "oversized_legacy_rows_seen": oversized,
+                        "backlog": expired_backlog or count >= SNAPSHOT_MAX_ROWS}
+
+    @staticmethod
+    def _delete_snapshot_batch(cur, cutoff=None) -> tuple[int, bool, int]:
+        # Legacy rows can exceed the new payload cap; limit estimated binlog amplification.
+        where = " WHERE updated_at < %s" if cutoff is not None else ""
+        args = (cutoff, SNAPSHOT_DELETE_BATCH) if cutoff is not None else (SNAPSHOT_DELETE_BATCH,)
+        cur.execute(
+            "SELECT id, OCTET_LENGTH(payload_pretty)+COALESCE(OCTET_LENGTH(payload_raw),0) AS payload_bytes "
+            "FROM cross_query_snapshots" + where + " ORDER BY updated_at,id LIMIT %s", args,
+        )
+        rows = cur.fetchall()
+        ids = []
+        total = oversized = 0
+        budget = 16 * MIB
+        for row in rows:
+            size = int(row["payload_bytes"])
+            if size > budget:
+                oversized += 1
+                continue
+            if total + size > budget:
+                break
+            ids.append(int(row["id"]))
+            total += size
+        if not ids:
+            return 0, False, oversized
+        placeholders = ",".join(["%s"] * len(ids))
+        guard = " AND updated_at < %s" if cutoff is not None else ""
+        params = (*ids, cutoff) if cutoff is not None else tuple(ids)
+        cur.execute("DELETE FROM cross_query_snapshots WHERE id IN (" + placeholders + ")" + guard, params)
+        deleted = cur.rowcount
+        return deleted, len(rows) >= SNAPSHOT_DELETE_BATCH or deleted < len(rows) - oversized, oversized
 
     def snapshot_storage_status(self) -> dict:
         """Metadata only. TABLE_ROWS and allocated bytes are estimates in InnoDB."""

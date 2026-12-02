@@ -71,13 +71,18 @@ class StorageGovernanceTests(unittest.TestCase):
     def test_snapshot_reaper_is_bounded_and_respects_critical_volume(self):
         db, conn, cur = self.database_cursor()
         cur.fetchone.side_effect = [{"acquired": 1}, {"n": storage.SNAPSHOT_MAX_ROWS + 1}, {"n": 1800}]
+        cur.fetchall.side_effect = [
+            [{"id": i, "payload_bytes": 1} for i in range(1, 501)],
+            [{"id": i, "payload_bytes": 1} for i in range(501, 1001)],
+        ]
         cur.rowcount = storage.SNAPSHOT_DELETE_BATCH
         with patch.object(db, "_connection", return_value=nullcontext(conn)), \
              patch.object(db, "_snapshot_volume", return_value={"state": "ok"}):
             result = db.reap_cross_snapshots()
         deletes = [call for call in cur.execute.call_args_list if "DELETE FROM" in call.args[0]]
         self.assertEqual(len(deletes), 2)
-        self.assertTrue(all("LIMIT %s" in call.args[0] for call in deletes))
+        self.assertTrue(all("WHERE id IN (" in call.args[0] for call in deletes))
+        self.assertTrue(all(len(call.args[1]) <= 501 for call in deletes))
         self.assertEqual(result["deleted"], 2 * storage.SNAPSHOT_DELETE_BATCH)
         cur.reset_mock()
         cur.fetchone.side_effect = [{"acquired": 1}]
@@ -85,6 +90,16 @@ class StorageGovernanceTests(unittest.TestCase):
              patch.object(db, "_snapshot_volume", return_value={"state": "critical"}):
             self.assertEqual(db.reap_cross_snapshots()["state"], "deferred_disk")
         self.assertFalse(any("DELETE FROM" in call.args[0] for call in cur.execute.call_args_list))
+
+    def test_legacy_snapshot_batch_excludes_oversized_rows(self):
+        cur = Mock()
+        cur.fetchall.return_value = [{"id": 1, "payload_bytes": 17 * storage.MIB},
+                                     {"id": 2, "payload_bytes": 10 * storage.MIB},
+                                     {"id": 3, "payload_bytes": 10 * storage.MIB}]
+        cur.rowcount = 1
+        deleted, backlog, oversized = Database._delete_snapshot_batch(cur)
+        self.assertEqual((deleted, backlog, oversized), (1, True, 1))
+        self.assertEqual(cur.execute.call_args.args[1], (2,))
 
     def test_disk_reserve_and_unknown(self):
         with tempfile.TemporaryDirectory() as directory:

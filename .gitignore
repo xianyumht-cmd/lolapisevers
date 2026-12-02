@@ -47,3 +47,7 @@ build-info.json.bak.*
 /config/interface-parser-center.json.bak.*
 /config/dynamic-query-providers.json
 /diagnostics/
+
+/data/storage-governance.json
+/data/storage-governance.tmp
+/data/contact_risk.db-*
