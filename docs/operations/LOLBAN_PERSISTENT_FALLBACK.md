@@ -116,6 +116,12 @@ GET /api/v2/lolban?qq=2621735529&output=text
 7. 磁盘只读或空间不足时，实时查询仍然成功；
 8. 旧的 text/json/compat 接口和字段继续可用。
 
+## 登录提示回归验收
+
+在 V3 更新后分别检查正常、封禁、保护性冻结和需要验证的测试场景。检查 5001 text / JSON、6178 两条诊断链路和 GroupGuard。确认安全提示和处罚可以共存，包含未知提示的有效结果仍成功，无法评估的响应给出 `assessment_unavailable`，上游连接失败给出 `temporarily_unavailable`。观察 `assessment_counters` 和 service-quality 业务结果指标，分别核对命令执行完成与业务成功率。
+
+旧 assessment v2 快照可以保留。恢复时重建提示和登录状态，保守保留旧 `partial`，无处罚的旧结果仍无法证明当前账号无限制。
+
 ## 生产顺序
 
 本功能必须随 `lolapisevers` 服务端版本先发布。GroupGuard 无需为此步骤修改，因为插件原本就通过内网接口执行查封号。

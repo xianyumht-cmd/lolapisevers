@@ -12,7 +12,8 @@ from renderers.cross_image import build_cross_image_response
 from renderers.query_text_card import build_query_text_card_response
 from renderers.shard_image import build_shard_image_response
 from routers.aram_augments import _build_cached_image_response
-from services.service_quality import bind_request, mark_result, mark_delivery, delivery_timing, measured
+from services.service_quality import bind_request, mark_result, mark_delivery, mark_query_failure, delivery_timing, measured
+from services.api_parser_center import LolBanQueryError
 from services.aram_augments_service import query_aram_augments
 from services.battle_delivery import battle_meta, format_battle_text
 from services.contact_risk_report_delivery import (
@@ -90,13 +91,14 @@ def _json_error(
     message: str,
     client_request_id: str,
     server_request_id: str,
+    business_code: str = "",
 ) -> JSONResponse:
     code, retryable, retry_after = _error_code(status_code)
     return JSONResponse(
         status_code=status_code,
         content=error_envelope(
             feature=feature or "unknown",
-            code=code,
+            code=business_code or code,
             user_message=message,
             retryable=retryable,
             retry_after_seconds=retry_after,
@@ -379,6 +381,17 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
                 client_request_id=client_request_id,
                 server_request_id=server_request_id,
             )
+        )
+    except LolBanQueryError as exc:
+        mark_query_failure(exc)
+        logger.warning("groupguard query failed feature=%s error=%s", feature, exc.code)
+        return _json_error(
+            feature=feature,
+            status_code=exc.status_code,
+            message=str(exc),
+            client_request_id=client_request_id,
+            server_request_id=server_request_id,
+            business_code=exc.code,
         )
     except ValueError as exc:
         return _json_error(

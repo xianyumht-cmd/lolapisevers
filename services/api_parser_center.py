@@ -56,15 +56,38 @@ class ProviderResponseError(ParserCenterError):
         self.status_code = int(status_code)
 
 
-class LolBanAssessmentError(ProviderResponseError):
+class LolBanQueryError(ProviderResponseError):
+    """Safe, stable error shared by the public API and delivery protocol."""
+
+    code = "temporarily_unavailable"
+    error_class = "upstream_5xx"
+
+    def __init__(self, message: str = "查询失败：接口繁忙，请稍后再试") -> None:
+        super().__init__(message, status_code=503)
+
+
+class LolBanAssessmentError(LolBanQueryError):
     """A response cannot establish the account's restriction state."""
 
     def __init__(self, reason: str) -> None:
         self.reason = reason
-        super().__init__("账号状态暂无法确认", status_code=503)
+        if reason in {"unknown_instruction", "insufficient_fallback_clear", "restriction_assessment_unavailable"}:
+            self.code = "assessment_unavailable"
+            self.error_class = "assessment_unavailable"
+            message = "查询结果未知：账号状态暂无法确认，请稍后再试"
+        else:
+            self.code = "invalid_response"
+            self.error_class = "invalid_response"
+            message = "查询结果未知：上游响应未通过校验，请稍后再试"
+        super().__init__(message)
 
 
 WEGAME_LOLBAN_MODE = "wegame_instructions_v2"
+_LOLBAN_NOTICE_TYPES = {"login_17_13": "parental_control", "time_10480_4": "security_verification"}
+_LOLBAN_NOTICE_TITLES = {
+    "parental_control": "家长守护提示",
+    "security_verification": "需要验证后才能进入游戏",
+}
 
 
 def is_wegame_lolban_url(url: Any) -> bool:
@@ -91,8 +114,16 @@ def effective_lolban_parser(url: Any, parser: Any) -> Dict[str, Any]:
 def _lolban_safe_text(value: Any) -> str:
     if not isinstance(value, str):
         return ""
-    text = " ".join(value.split())[:512]
-    if re.search(r"(?i)https?://|www\.|(?:[a-z0-9-]+\.)+(?:com|cn|net|org)\b|(?:token|password|cookie|authorization|applet_code)\s*[:=]", text):
+    if len(value) > 512 or any(char in value for char in "<>"):
+        return ""
+    text = " ".join(value.split())
+    if re.search(
+        r"(?i)://|www\.|\b(?:[a-z0-9-]+\.)+[a-z]{2,63}\b|\[cq:|"
+        r"(?:token|password|cookie|authorization|applet_code|trace[_ -]?id|session[_ -]?id|open[_ -]?id|"
+        r"api[_ -]?key|secret|verification[_ -]?code|验证码|凭证|密码)\s*[:=：]|"
+        r"we\s*game|judgelogin|腾讯|[a-z0-9_=-]{20,}|[0-9]{5,}",
+        text,
+    ):
         return ""
     if any(word in text for word in ("官网", "联系QQ", "联系qq", "请访问", "客服", "充值", "购买", "广告", "加Q", "加q")):
         return ""
@@ -110,7 +141,11 @@ def _lolban_number(value: Any, maximum: int) -> Optional[int]:
 
 
 def _lolban_rule(value: Any) -> str:
-    if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", value):
+    if (
+        isinstance(value, str)
+        and re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", value)
+        and not re.search(r"(?i)wegame|judgelogin|token|trace[_-]?id|applet[_-]?code|[0-9]{7,}", value)
+    ):
         return value
     return ""
 
@@ -121,16 +156,15 @@ def normalize_lolban_details(details: Mapping[str, Any]) -> Dict[str, Any]:
     raw_notices = details.get("notices")
     if not isinstance(raw_punishments, list) or not isinstance(raw_notices, list):
         raise LolBanAssessmentError("invalid_instructions")
-    partial = details.get("query_status") == "partial"
+    unknown_instruction = details.get("unclassified_instructions") is True
     punishments = []
     notices = []
     for item in raw_punishments:
         if not isinstance(item, Mapping):
-            partial = True
+            unknown_instruction = True
             continue
         rule = _lolban_rule(item.get("rule_name"))
         kind = {"safe_ban": "ban", "lol_freeze": "freeze"}.get(rule, "unknown")
-        partial = partial or kind == "unknown"
         protective = kind == "freeze" and item.get("protective") is True
         self_service = kind == "freeze" and item.get("self_service_available") is True
         punishments.append({
@@ -145,12 +179,21 @@ def normalize_lolban_details(details: Mapping[str, Any]) -> Dict[str, Any]:
             "self_service_available": self_service,
         })
     for item in raw_notices:
-        if isinstance(item, Mapping) and item.get("rule_name") == "login_17_13":
-            notices.append({"rule_name": "login_17_13", "title": "家长守护提示"})
-        else:
-            partial = True
-    if not punishments and partial:
-        raise LolBanAssessmentError("unknown_instruction")
+        if not isinstance(item, Mapping) or not any(isinstance(item.get(key), str) for key in ("rule_name", "title", "message")):
+            unknown_instruction = True
+            continue
+        rule = _lolban_rule(item.get("rule_name"))
+        kind = _LOLBAN_NOTICE_TYPES.get(rule, "unknown")
+        notices.append({
+            "type": kind,
+            "rule_name": rule,
+            "title": _LOLBAN_NOTICE_TITLES.get(kind) or _lolban_safe_text(item.get("title")) or "游戏登录提示",
+            "message": _lolban_safe_text(item.get("message")),
+        })
+    unknown_punishment = any(item["type"] == "unknown" for item in punishments)
+    if "unclassified_instructions" not in details and details.get("query_status") == "partial":
+        # V2 snapshots carried only an aggregate flag. Preserve its uncertainty.
+        unknown_instruction = True
     status = "封禁" if punishments else "正常"
     if len(punishments) > 1:
         account_status = "multiple"
@@ -158,15 +201,31 @@ def normalize_lolban_details(details: Mapping[str, Any]) -> Dict[str, Any]:
         account_status = {"ban": "banned", "freeze": "frozen", "unknown": "restricted"}[punishments[0]["type"]]
     else:
         account_status = "normal"
-    primary = next((item for item in punishments if item["type"] == "ban"), None)
-    if primary is None and punishments:
-        primary = next((item for item in punishments if item["type"] == "freeze"), punishments[0])
-    primary = primary or {}
+    if any(key in details and details[key] != value for key, value in (
+        ("status", status), ("account_status", account_status),
+    )):
+        unknown_instruction = True
+    if not punishments and unknown_instruction:
+        raise LolBanAssessmentError("unknown_instruction")
+    if any(item["type"] == "security_verification" for item in notices):
+        login_status = "verification_required"
+    elif notices or unknown_instruction or unknown_punishment:
+        login_status = "unconfirmed"
+    else:
+        login_status = "no_requirement_reported"
+    primary = max(punishments, default={}, key=lambda item: (
+        {"ban": 2, "freeze": 1, "unknown": 0}[item["type"]],
+        -1 if item["start_timestamp"] is None else item["start_timestamp"],
+        -1 if item["duration_seconds"] is None else item["duration_seconds"],
+        item["reason"],
+    ))
     return {
         "status": status,
         "account_status": account_status,
-        "query_status": "partial" if partial else "success",
+        "query_status": "partial" if unknown_instruction or unknown_punishment else "success",
+        "unclassified_instructions": unknown_instruction,
         "assessment_scope": "account_restrictions",
+        "login_status": login_status,
         "punishments": punishments,
         "notices": notices,
         "ban_time": _stringify(primary.get("start_timestamp")),
@@ -176,12 +235,29 @@ def normalize_lolban_details(details: Mapping[str, Any]) -> Dict[str, Any]:
     }
 
 
+def lolban_assessment_message(data: Mapping[str, Any]) -> str:
+    if data["account_status"] == "normal" and data["notices"]:
+        if data["login_status"] == "verification_required":
+            return "未发现封禁或冻结，需要验证后才能进入游戏"
+        return "未发现封禁或冻结，仍有游戏登录提示"
+    return {
+        "normal": "此账号状态正常",
+        "banned": "此账号已被封禁",
+        "frozen": "此账号处于冻结状态",
+        "restricted": "此账号存在处罚，类型待确认",
+        "multiple": "此账号存在多项处罚",
+    }[data["account_status"]]
+
+
 def _parse_wegame_lolban(payload: Any, status_code: int) -> Dict[str, Any]:
+    if status_code == 429 or status_code >= 500:
+        raise LolBanQueryError()
     if not 200 <= status_code < 300 or not isinstance(payload, Mapping):
         raise LolBanAssessmentError("invalid_response")
     if _lolban_number(payload.get("result"), 0) != 0:
         raise LolBanAssessmentError("request_rejected")
-    qq = _stringify(payload.get("openid"))
+    openid = payload.get("openid")
+    qq = str(openid) if _lolban_number(openid, 99999999999) is not None else ""
     if not re.fullmatch(r"[0-9]{5,11}", qq) or _lolban_number(payload.get("gameid"), 26) != 26:
         raise LolBanAssessmentError("invalid_identity")
     instructions = payload.get("instructions")
@@ -208,12 +284,19 @@ def _parse_wegame_lolban(payload: Any, status_code: int) -> Dict[str, Any]:
                 "protective": protective,
                 "self_service_available": self_service,
             })
-        elif kind == 3 and rule == "login_17_13":
-            notices.append({"rule_name": rule})
+        elif kind == 3:
+            title, message = item.get("title"), item.get("msg")
+            values = (item.get("rule_name"), title, message)
+            if all(value is None or isinstance(value, str) for value in values) and any(
+                value and value.strip() for value in values
+            ):
+                notices.append({"rule_name": rule, "title": title, "message": message})
+            else:
+                partial = True
         else:
             partial = True
     details = normalize_lolban_details({
-        "query_status": "partial" if partial else "success",
+        "unclassified_instructions": partial,
         "punishments": punishments,
         "notices": notices,
     })
@@ -691,19 +774,12 @@ def to_lolban_payload(qq: str, parsed: Mapping[str, Any]) -> Dict[str, Any]:
         if _stringify(fields.get("qq")) != qq:
             raise LolBanAssessmentError("identity_mismatch")
         data = normalize_lolban_details(details)
-        messages = {
-            "normal": "此账号状态正常",
-            "banned": "此账号已被封禁",
-            "frozen": "此账号处于冻结状态",
-            "restricted": "此账号存在处罚，类型待确认",
-            "multiple": "此账号存在多项处罚",
-        }
         return {
             "code": 200,
             "by": "configured-provider",
             "schema_version": 2,
             "queried_at": datetime.now(timezone.utc).isoformat(),
-            "msg": messages[data["account_status"]],
+            "msg": lolban_assessment_message(data),
             "data": {"qq": qq, **data},
         }
     status = _stringify(fields.get("status"))

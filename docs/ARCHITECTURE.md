@@ -1,8 +1,8 @@
 # Architecture
 
-## LolBan 账号处罚契约
+## LolBan 处罚与登录提示契约
 
-`parse_response` 对已知 JudgeLogin 端点采用完整 instructions 的领域解析，`to_lolban_payload` 和 `clean_payload` 共同使用同一白名单重建 v2 数据。旧六个 data 键继续存在；WeGame 新增 `account_status`、`query_status`、`assessment_scope`、`punishments`、`notices`。保护性冻结不推算固定解冻日期。HTTP 查询和 GroupGuard delivery 共用 formatter。控制面显示有效 parser mode，并对该端点的通用测试输出安全化的领域结果。
+`parse_response` 按指令类型处理完整数组，`to_lolban_payload`、`clean_payload` 和快照恢复复用同一规范化器。v2 数据保留旧键、精确处罚状态、处罚和提示数组，并分别给出 `login_status` 与 `query_status`。HTTP 与 GroupGuard 共用文本格式和业务错误类别。WebUI 直连与正式链路展示相同语义，继续按实际端点显示有效解析模式。参阅 [JudgeLogin 观察契约](contracts/WEGAME_JUDGELOGIN.md)。
 
 ## Query image latency boundary
 

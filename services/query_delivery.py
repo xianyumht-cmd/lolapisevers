@@ -244,6 +244,11 @@ def safe_meta(payload: Mapping[str, Any], *, delivery_fallback: str = "") -> Dic
     if data:
         meta["account_status"] = str(data.get("status") or "")
         meta["stale_origin"] = str(payload.get("stale_origin") or "")
+        if data.get("assessment_scope") == "account_restrictions":
+            meta["provider"] = "configured-provider"
+            meta["punishment_status"] = data["account_status"]
+            meta["login_status"] = data["login_status"]
+            meta["query_status"] = data["query_status"]
     return meta
 
 
