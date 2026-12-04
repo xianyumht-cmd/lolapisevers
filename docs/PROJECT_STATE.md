@@ -1,12 +1,10 @@
 # Project state
 
-## 2026-12-04 — LolBan 冻结误判专项修复候选
+## 2026-12-04 — LolBan 登录提示造成 HTTP 503
 
-- 基线：GitHub master 与当时最新正式 Release 均为 `72f00e77bb64`；本地生产配置及运行提交未直接读取。
-- 以脱敏事故结构建立回归：`type=2 / lol_freeze` 必须判为冻结；旧 `safe_ban` 枚举和 `result=0 => clear` 不再参与该端点的领域判定。
-- 使用同一运行/控制面端点契约，旧六键和二值 status 保持兼容；WeGame JSON 增加 v2 处罚数组、精确状态和查询状态。
-- 含全面限制查询能力的 Provider 启用时，旧低覆盖率 Provider 的 clear 或陈旧 clear 不再证明账号正常。旧快照通过 assessment_version 拒绝恢复，不删除历史文件。
-- 待 PR CI、合并后 master V3 发布以及实际 WebUI 一键更新后的生产验收；不要将候选提交写作已发布状态。
+- 事故基线已核对：PR #129 合并提交 `779a1d5cd272741031dd49b0e2cda4b37fcd6ff2`，正式 V3 Release `lolapi-779a1d5cd272` 含 ZIP 和匹配的 metadata。部署日期来自用户的生产证据。
+- 在该提交上重放脱敏样本，重现新 `type=3` 规则被误判为 `unknown_instruction`。修复候选按指令类型确认类别，独立展示处罚、登录提示与评估完整性，保留冻结和快照保护。
+- GroupGuard 消费者 `580f9176d275ca4bff7202162f790cef895c6bee` 接受开放字符串错误码，并以 `envelope.ok` 记录业务成败。命令执行完成指标与业务成功率含义不同。英语翻译回退仍依据短文本，插件层如需按稳定错误码本地化，应另行验证端到端交付。
 
 ## 2026-12-01 — LolBan 封禁时间与时长可读化
 

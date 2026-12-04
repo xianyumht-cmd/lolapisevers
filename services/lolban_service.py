@@ -17,8 +17,11 @@ from cache import TTLCache
 from services.service_quality import measured, provider_attempt
 from services.api_parser_center import (
     LolBanAssessmentError,
+    LolBanQueryError,
+    ProviderResponseError,
     effective_lolban_parser,
     is_wegame_lolban_url,
+    lolban_assessment_message,
     normalize_lolban_details,
     enabled_providers,
     execute_request,
@@ -27,6 +30,7 @@ from services.api_parser_center import (
     to_lolban_payload,
 )
 from services.persistent_snapshot_store import PersistentSnapshotStore
+from services.provider_http_transport import ProviderResponseTooLargeError
 
 
 TIMEOUT = 10.0
@@ -230,17 +234,12 @@ def clean_payload(qq: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         if str(data.get("qq") or "") != qq:
             raise LolBanAssessmentError("identity_mismatch")
         details = normalize_lolban_details(data)
-        messages = {
-            "normal": "此账号状态正常", "banned": "此账号已被封禁",
-            "frozen": "此账号处于冻结状态", "restricted": "此账号存在处罚，类型待确认",
-            "multiple": "此账号存在多项处罚",
-        }
         return {
             "code": 200,
             "by": "configured-provider",
             "schema_version": 2,
             "queried_at": str(payload.get("queried_at") or "")[:40],
-            "msg": messages[details["account_status"]],
+            "msg": lolban_assessment_message(details),
             "data": {"qq": qq, **details},
         }
     status = str(data.get("status") or data.get("return") or "").strip()
@@ -303,6 +302,14 @@ def apply_compat_payload(payload: Dict[str, Any], compat: str = "") -> Dict[str,
     source_data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
     data = dict(source_data)
     result["data"] = data
+    if data.get("assessment_scope") == "account_restrictions":
+        if "provider" in result:
+            result["provider"] = "configured-provider"
+        if "attempts" in result:
+            result["attempts"] = [
+                {**item, "provider": f"provider-{index}"}
+                for index, item in enumerate(result["attempts"], 1)
+            ]
     if mode not in {"napcat", "legacy", "plugin", "bot", "1", "true"}:
         return result
 
@@ -314,7 +321,7 @@ def apply_compat_payload(payload: Dict[str, Any], compat: str = "") -> Dict[str,
         data.setdefault("banmsg", "账号冻结中" if data.get("account_status") == "frozen" else "账号封禁中")
         data.setdefault("ban_reason", "第三方接口未提供封禁原因")
     elif status == "正常":
-        data.setdefault("banmsg", "账号状态正常")
+        data.setdefault("banmsg", str(payload.get("msg") or "仍有游戏登录提示") if data.get("notices") else "账号状态正常")
     return result
 
 
@@ -322,6 +329,13 @@ def format_lolban_text(payload: Dict[str, Any]) -> str:
     configured_text = str(payload.get("public_text") or "").strip()
     data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
     status = str(data.get("status") or "未知")
+    notice_lines = []
+    notices = data.get("notices", []) if data.get("assessment_scope") == "account_restrictions" else ()
+    for item in notices:
+        label = "安全提示" if item["type"] == "security_verification" else "登录提示"
+        notice_lines.append(f"{label}：{item['title']}")
+        if item["message"] and item["message"] != item["title"]:
+            notice_lines.append(f"提示原因：{item['message']}")
     if data.get("assessment_scope") == "account_restrictions" and data.get("account_status") in {"frozen", "multiple", "restricted"}:
         label = {"frozen": "冻结", "multiple": "存在多项处罚", "restricted": "受限（处罚类型待确认）"}[data["account_status"]]
         lines = ["账号封禁查询结果", "", f"QQ号码：{data.get('qq') or '-'}", f"账号状态：{label}"]
@@ -340,8 +354,9 @@ def format_lolban_text(payload: Dict[str, Any]) -> str:
                     lines.append(f"封禁时长：{duration}")
             if item.get("self_service_available"):
                 lines.append("解除方式：按游戏安全中心指引修改密码并自助解除冻结")
+        lines.extend(notice_lines)
         if data.get("query_status") == "partial":
-            lines.append("提示：部分处罚信息尚无法确认")
+            lines.append("提示：部分账号限制信息尚无法确认")
         if payload.get("source") == "stale":
             lines.append("提示：上游暂时不可用，当前显示最近一次成功结果")
         return "\n".join(lines)
@@ -351,7 +366,8 @@ def format_lolban_text(payload: Dict[str, Any]) -> str:
             text += "\n提示：上游暂时不可用，当前显示最近一次成功结果"
         return text
 
-    lines = ["账号封禁查询结果", "", f"QQ号码：{data.get('qq') or '-'}", f"账号状态：{status}"]
+    status_line = "封禁状态：未发现封禁或冻结" if status == "正常" and notice_lines else f"账号状态：{status}"
+    lines = ["账号封禁查询结果", "", f"QQ号码：{data.get('qq') or '-'}", status_line]
     if status == "封禁":
         lines.append(
             f"封禁原因：{data.get('ban_reason') or '第三方接口未提供封禁原因'}"
@@ -373,8 +389,9 @@ def format_lolban_text(payload: Dict[str, Any]) -> str:
                     lines.append(f"解封时间：{unlock_time}")
         if data.get("end_time"):
             lines.append(f"剩余时间：{data.get('end_time')}")
+    lines.extend(notice_lines)
     if data.get("query_status") == "partial":
-        lines.append("提示：部分处罚信息尚无法确认")
+        lines.append("提示：部分账号限制信息尚无法确认")
     if payload.get("source") == "stale":
         lines.append("提示：上游暂时不可用，当前显示最近一次成功结果")
     return "\n".join(lines).strip()
@@ -471,7 +488,10 @@ class LolBanProvider:
             "parser": effective_lolban_parser(url, self.parser),
         }
         prepared = prepare_request(profile, {"qq": qq})
-        execution = execute_request(prepared)
+        try:
+            execution = execute_request(prepared)
+        except ProviderResponseTooLargeError:
+            raise LolBanAssessmentError("invalid_response") from None
         if self.parser or is_wegame_lolban_url(url):
             parsed = parse_response(profile, execution.payload, status_code=execution.status_code)
             return to_lolban_payload(qq, parsed)
@@ -607,7 +627,11 @@ class LolBanService:
         self._snapshot_write_error_class = ""
         self._assessment_lock = threading.Lock()
         self._assessment_counts = {
+            "recognized_punishment": 0,
             "unknown_rule": 0,
+            "recognized_notice": 0,
+            "unknown_notice": 0,
+            "security_verification": 0,
             "unknown_instruction": 0,
             "invalid_contract": 0,
             "insufficient_fallback_clear": 0,
@@ -824,6 +848,7 @@ class LolBanService:
                 return cached
 
             attempts: List[Dict[str, Any]] = []
+            assessment_error: Optional[LolBanAssessmentError] = None
             for provider_index, provider in enumerate(self.providers, 1):
                 started = time.monotonic()
                 try:
@@ -836,11 +861,19 @@ class LolBanService:
                     ):
                         self._record_assessment("insufficient_fallback_clear")
                         raise LolBanAssessmentError("insufficient_fallback_clear")
-                    if data.get("assessment_scope") == "account_restrictions" and data.get("query_status") == "partial":
+                    if data.get("assessment_scope") == "account_restrictions":
+                        if any(item.get("type") in {"ban", "freeze"} for item in data.get("punishments", [])):
+                            self._record_assessment("recognized_punishment")
                         if any(item.get("type") == "unknown" for item in data.get("punishments", [])):
                             self._record_assessment("unknown_rule")
-                        else:
+                        if data.get("unclassified_instructions"):
                             self._record_assessment("unknown_instruction")
+                        if any(item.get("type") != "unknown" for item in data.get("notices", [])):
+                            self._record_assessment("recognized_notice")
+                        if any(item.get("type") == "unknown" for item in data.get("notices", [])):
+                            self._record_assessment("unknown_notice")
+                        if data.get("login_status") == "verification_required":
+                            self._record_assessment("security_verification")
                     provider_attempt(provider_index, (time.monotonic() - started) * 1000, True)
                     attempts.append(
                         {
@@ -859,8 +892,13 @@ class LolBanService:
                     if isinstance(exc, LolBanAssessmentError):
                         if exc.reason == "unknown_instruction":
                             self._record_assessment("unknown_instruction")
+                            assessment_error = exc
                         elif exc.reason != "insufficient_fallback_clear":
                             self._record_assessment("invalid_contract")
+                            assessment_error = assessment_error or exc
+                    elif isinstance(exc, ProviderResponseError) and exc.status_code == 502:
+                        self._record_assessment("invalid_contract")
+                        assessment_error = assessment_error or LolBanAssessmentError("invalid_response")
                     provider_attempt(provider_index, (time.monotonic() - started) * 1000, False, exc)
                     attempts.append(
                         {
@@ -884,8 +922,10 @@ class LolBanService:
                 f"{attempt['provider']}:{attempt.get('error_class', 'failed')}"
                 for attempt in attempts
             ) or "providers_not_configured"
+            if assessment_error is not None:
+                raise assessment_error
             if self._requires_restriction_assessment:
-                raise LolBanAssessmentError("restriction_assessment_unavailable")
+                raise LolBanQueryError()
             raise RuntimeError(f"lolban providers unavailable ({summary})")
 
     @measured("query_data")

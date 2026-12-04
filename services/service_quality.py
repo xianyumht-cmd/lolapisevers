@@ -59,7 +59,7 @@ _DATA_SOURCES = {"live": "live", "opgg": "live", "cache": "cache",
 _IMAGE_CACHE = frozenset({"hit", "miss", "warming", "not-modified", "unknown"})
 _ALLOWED_ERRORS = frozenset({
     "connect_timeout", "read_timeout", "timeout", "tls_error", "connection_error",
-    "rate_limited", "upstream_4xx", "upstream_5xx", "invalid_response",
+    "rate_limited", "upstream_4xx", "upstream_5xx", "invalid_response", "assessment_unavailable",
     "circuit_open", "parse_error", "unexpected_error", "validation_error",
     "cancelled", "access_rejected", "not_found", "unknown",
 })
@@ -97,6 +97,9 @@ def _commit(value):
 def _error(exc):
     if isinstance(exc, asyncio.CancelledError):
         return "cancelled"
+    error_class = _enum(getattr(exc, "error_class", None), _ALLOWED_ERRORS)
+    if error_class != "unknown":
+        return error_class
     name = type(exc).__name__.lower()
     if "connecttimeout" in name:
         return "connect_timeout"
@@ -201,7 +204,7 @@ class Trace:
                 event["error_code"] = "rate_limited"
             elif status == 404:
                 event["error_code"] = "not_found"
-            elif status >= 500:
+            elif status >= 500 and event["error_code"] == "unknown":
                 event["error_code"] = "upstream_5xx"
             elif event["outcome"] == "invalid":
                 event["error_code"] = "validation_error"
@@ -287,6 +290,13 @@ def mark_result(feature, payload):
     trace.update(feature=feature, outcome=outcome, access_mode=mode, origin=origin,
                  freshness="stale" if stale else "fresh" if mode == "live" else "unknown",
                  age_seconds=age)
+
+
+@_observe
+def mark_query_failure(exc):
+    trace = _current.get()
+    if trace is not None:
+        trace.update(error_code=_error(exc))
 
 
 @_observe

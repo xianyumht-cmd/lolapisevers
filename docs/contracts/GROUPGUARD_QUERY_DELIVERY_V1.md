@@ -231,9 +231,12 @@ Content-Type: application/json
 - `invalid_query`：参数错误，不应自动重试；
 - `not_found`：目标不存在，不应自动重试；
 - `temporarily_unavailable`：上游或服务暂不可用，可按建议时间重试；
+- `assessment_unavailable`：封号查询收到了无法确认限制状态的指令；
+- `invalid_response`：封号查询的上游响应未通过结构或身份校验；
 - `request_failed`：其他不可重试错误。
 
 插件不得把异常对象、HTTP 响应正文或底层 URL 发到群里。
+封号查询成功时，有效登录提示随已格式化的交付内容返回。WeGame 结果在 `meta` 中附加 `punishment_status`、`login_status` 与 `query_status`，保留已有的 `account_status`。
 
 ## 接口端选择规则
 

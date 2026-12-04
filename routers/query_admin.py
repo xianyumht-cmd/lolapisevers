@@ -14,7 +14,7 @@ import requests
 from fastapi import APIRouter, HTTPException, Request
 
 from services import lolban_service
-from services.api_parser_center import ParserConfigError, ProviderResponseError, prepare_request
+from services.api_parser_center import LolBanQueryError, ParserConfigError, ProviderResponseError, prepare_request
 from services.lolban_runtime import (
     get_lolban_loaded_at,
     get_lolban_service,
@@ -210,6 +210,8 @@ def _reload_environment(payload: Mapping[str, Any]) -> dict[str, str]:
 
 
 def _provider_error_diagnostic(exc: Exception) -> dict[str, Any]:
+    if isinstance(exc, LolBanQueryError):
+        return {"category": exc.code, "message": str(exc)}
     text = str(exc or "")
     lowered = text.lower()
     if isinstance(exc, ParserConfigError):
