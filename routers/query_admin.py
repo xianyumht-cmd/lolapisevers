@@ -119,7 +119,7 @@ def _provider_profile(provider: Any, index: int) -> dict[str, Any]:
     if "$qq" not in url and "{qq}" not in url:
         if method == "GET" and qq_param not in query:
             query[qq_param] = "$qq"
-        elif method != "GET" and qq_param not in form:
+        elif method != "GET" and not json_body and qq_param not in form:
             form[qq_param] = "$qq"
     return {
         "id": str(getattr(provider, "name", "") or f"provider-{index}"),

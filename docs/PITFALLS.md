@@ -1,5 +1,11 @@
 # PITFALLS
 
+## 2026-12-04 — 查询成功不代表账号正常
+
+- 事故：上游查询成功且返回保护性冻结，旧解析器只识别 safe_ban，默认 clear 导致误报正常。
+- 防复发：领域状态必须由完整、已验证的业务证据推导；不枚举固定数组下标，不以 HTTP 200 或 result=0 作为无处罚判据。未知指令及低能力回退不能证明正常。
+- 数据契约升级应覆盖清洗、持久化恢复、实际运行配置、控制面和下游文本链路，不能仅修改默认 JSON。回归样本必须脱敏，不保存真实 QQ、解冻链接或追溯 ID。
+
 ## 2026-09-14 — 安全边界必须 fail-closed，生成物删除前必须先证明不是活动构建输入
 
 - **现象**：第一阶段代码卫生审查同时发现两个边界问题：`UpstreamHttpClient` 的外层 `except BaseException` 会把 `KeyboardInterrupt` / `SystemExit` 转成普通上游失败；URL 脱敏函数在解析异常时会返回原始字符串。清理仓库时又一度把 `.deployment-package/full-bug-repair-20260801/chunk-00..03.txt` 当成历史 Base64 包删除，随后 `test_v3_baseline_readiness` 立即因缺少 4 个 chunk 失败。

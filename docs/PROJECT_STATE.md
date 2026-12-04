@@ -1,5 +1,13 @@
 # Project state
 
+## 2026-12-04 — LolBan 冻结误判专项修复候选
+
+- 基线：GitHub master 与当时最新正式 Release 均为 `72f00e77bb64`；本地生产配置及运行提交未直接读取。
+- 以脱敏事故结构建立回归：`type=2 / lol_freeze` 必须判为冻结；旧 `safe_ban` 枚举和 `result=0 => clear` 不再参与该端点的领域判定。
+- 使用同一运行/控制面端点契约，旧六键和二值 status 保持兼容；WeGame JSON 增加 v2 处罚数组、精确状态和查询状态。
+- 含全面限制查询能力的 Provider 启用时，旧低覆盖率 Provider 的 clear 或陈旧 clear 不再证明账号正常。旧快照通过 assessment_version 拒绝恢复，不删除历史文件。
+- 待 PR CI、合并后 master V3 发布以及实际 WebUI 一键更新后的生产验收；不要将候选提交写作已发布状态。
+
 ## 2026-12-01 — LolBan 封禁时间与时长可读化
 
 - `LolBanProvider.query()` 的 JSON body 不注入 form QQ（该修复已在 PR #119 合入，本任务保留并回归验证）；GET query 与 POST form 行为不变。
