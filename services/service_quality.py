@@ -264,7 +264,7 @@ def mark_result(feature, payload):
     elif feature == "lolban":
         data = payload.get("data")
         if isinstance(data, Mapping) and data.get("status") in ("正常", "封禁"):
-            outcome = "success"
+            outcome = "degraded" if data.get("query_status") == "partial" else "success"
     elif feature in ("aram", "shard"):
         if isinstance(payload.get("hero"), Mapping) and isinstance(payload.get("rows"), list):
             outcome = "success" if payload["rows"] else "unknown"

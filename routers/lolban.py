@@ -5,6 +5,7 @@ from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 
 from services.service_quality import mark_result, mark_delivery
+from services.api_parser_center import LolBanAssessmentError
 from services.lolban_runtime import get_lolban_service
 from services.lolban_service import apply_compat_payload, format_lolban_text, valid_qq
 
@@ -45,6 +46,9 @@ async def lolban(
             mark_delivery("text")
         logger.info("lolban query completed")
         return _response(payload, output, compat)
+    except LolBanAssessmentError:
+        logger.warning("lolban account restriction assessment unavailable")
+        return _error("查询结果未知：账号状态暂无法确认，请稍后再试", output, 503)
     except Exception as exc:
         logger.warning("lolban query failed: %s", type(exc).__name__)
         return _error("查询失败：接口繁忙，请稍后再试", output, 503)

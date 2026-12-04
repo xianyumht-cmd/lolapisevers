@@ -13,6 +13,8 @@ import requests
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 
+from services.api_parser_center import effective_lolban_parser, is_wegame_lolban_url
+
 from . import management
 from .control_ui import render_lolban_console_page
 from .parser_center_admin import _load_effective_config, save_parser_center, save_parser_secret
@@ -85,7 +87,12 @@ def _parse_provider_json(raw: str) -> tuple[list[dict[str, Any]], str]:
         return [], f"LOL_BAN_PROVIDERS_JSON 不是有效 JSON：{exc.msg}"
     if not isinstance(value, list):
         return [], "LOL_BAN_PROVIDERS_JSON 必须是数组"
-    return [copy.deepcopy(item) for item in value if isinstance(item, dict)], ""
+    providers = [copy.deepcopy(item) for item in value if isinstance(item, dict)]
+    for provider in providers:
+        request = provider.get("request") if isinstance(provider.get("request"), Mapping) else provider
+        if is_wegame_lolban_url(request.get("url")):
+            provider["parser"] = effective_lolban_parser(request.get("url"), provider.get("parser"))
+    return providers, ""
 
 
 def _redact_url(value: Any) -> str:
