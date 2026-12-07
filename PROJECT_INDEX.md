@@ -23,6 +23,10 @@
 - `cache.py`：TTL 缓存。
 - `requirements.txt`：Python 依赖。
 
+## 战绩数据研究
+
+- [SO1 战绩数据与参与者标识证据](docs/research/SO1_BATTLE_DATA_SCHEMA.md)记录上游字段、投影边界、披露条件和脱敏回归样本。
+
 ## 运维脚本
 
 - `run_server.bat`：手动启动入口，通过 `ops/run_service.ps1` 加载本机配置并启动服务。

@@ -11,7 +11,9 @@ from PIL import Image
 
 from renderers import cross_image
 from routers.groupguard_delivery import router
-from services.battle_delivery import battle_structured_result, format_battle_view_text
+from services.battle_delivery import (
+    BattleQueryIntent, battle_structured_result, format_battle_view_text, select_battle_view,
+)
 from tests.bdu_render_evidence import NAME, example_history, payloads, render_context
 from tests.test_bdu_identity import context, profile, upstream
 
@@ -68,7 +70,7 @@ class BattleRenderingTests(unittest.TestCase):
                     self.assertEqual(render(render_context(), payload).status_code, 200)
                 self.assertEqual([label for x, label in labels if x == 30 and label.startswith("队 ")],
                                  [f"队 {row['team']}" for row in participants])
-                self.assertEqual(sum(x == 126 and label.startswith("目标 · ") for x, label in labels), 1)
+                self.assertEqual(sum(x == 98 and label.startswith("目标 · ") for x, label in labels), 1)
                 self.assertTrue(any("#Fixture" in label for _, label in labels))
                 self.assertTrue(any("历史记录采集：2026-12-06" in label for _, label in labels))
                 self.assertIn((30, "技能  闪现  /  标记"), labels)
@@ -76,6 +78,57 @@ class BattleRenderingTests(unittest.TestCase):
                 self.assertTrue(any(label == "暂无" for _, label in labels))
                 self.assertFalse(any("999998" in label for _, label in labels))
                 self.assertEqual(len(participants), 24 if case == "match_arena" else 10)
+
+    def test_match_identity_column_draws_only_verified_target_and_preserves_tag(self):
+        for case, payload, _annotations in payloads():
+            if payload["view"] != "match":
+                continue
+            with self.subTest(case=case):
+                labels = []
+                paint = cross_image._BattleCard.text
+
+                def capture(card, x, y, label, **kwargs):
+                    if x == 232 and y >= 415:
+                        labels.append((label, kwargs["width"]))
+                    return paint(card, x, y, label, **kwargs)
+
+                with patch.object(cross_image._BattleCard, "text", capture):
+                    result = render(render_context(), payload)
+                self.assertEqual(result.status_code, 200)
+                if case == "match_missing_id":
+                    self.assertEqual(labels, [])
+                elif case == "match_long_id":
+                    self.assertEqual(len(labels), 1)
+                    self.assertTrue(labels[0][0].endswith("...#青空42"))
+                else:
+                    self.assertEqual(labels, [(NAME, 196)])
+                self.assertNotIn("peer-fixture-not-for-display", repr(payload["view_match"]))
+                self.assertNotIn("malformed-fixture", repr(payload["view_match"]))
+
+    def test_match_display_identity_is_optional_and_rejects_malformed_values(self):
+        for value, expected in (
+            ("  玩家・Étoile # 青空42 ", "玩家・Étoile#青空42"),
+            ("سمّاء#العالم", "سمّاء#العالم"),
+            ("玩家", ""), ("玩家#", ""), ("#青空42", ""), (" # ", ""),
+            ("Name#Tag#Extra", ""), ("玩家\n#青空42", ""), ("玩家\u202e#青空42", ""),
+            ("长" * 129 + "#TAG", ""), (None, ""), ({"name": "玩家"}, ""), (1234, ""),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(cross_image._bdu_match_identity(value), expected)
+
+    def test_match_projection_uses_only_a_matching_profile_spelling(self):
+        payload = next(p for case, p, _annotations in payloads() if case == "match_hextech")
+        row = payload["view_match"]
+        intent = BattleQueryIntent(view="match", mode="hextech", match_index=1)
+        key = row["platform_id"], row["match_id"]
+        for profile_name, expected in ((NAME, NAME), ("Other#Fixture", NAME.lower()), (None, NAME.lower())):
+            with self.subTest(profile_name=profile_name):
+                projection = select_battle_view(
+                    {**payload, "name": profile_name}, intent, name=NAME.lower(), match_key=key,
+                )
+                self.assertEqual(projection["view_match_player"], expected)
+                self.assertIs(projection["view_match"], row)
+                self.assertNotIn("view_match_player", battle_structured_result(projection))
 
     def test_local_icon_hit_and_absent_metadata_do_not_change_business_data(self):
         payload = next(p for case, p, _ in payloads() if case == "match_hextech")

@@ -1,5 +1,14 @@
 # Project state
 
+## BDU-PI — participant identity evidence and match image
+
+The match image shows the verified queried Riot ID in the target row. The
+SO1 archive confirmed both peer ID fields on 150 of 150 raw and mapped
+participants. Provider authorization for relaying peer IDs into QQ groups
+remains unresolved. Champion, team and statistics remain available for
+those participants. See [the sanitized research record](research/SO1_BATTLE_DATA_SCHEMA.md).
+Production installation and QQ device acceptance remain owner-side.
+
 ## BDU-VQ — visualization quality and delivery efficiency
 
 Baseline master and latest service Release were d41160ce2b0d and

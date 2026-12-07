@@ -277,9 +277,11 @@ fallbacks. New views make no blocking or background asset requests. The
 existing overview/list refresh budget remains in place.
 
 The SO1 adapters resolve the queried player through the existing server and
-profile responses. Match history may contain peer riotIdGameName and
-riotIdTagline-like fields, but the repository has no documented provider
-contract granting redistribution of those names to requesting applications.
+profile responses. The BDU-PI archive confirmed exact `riotIdGameName` and `riotIdTagline`
+fields in all 150 sampled raw and mapped participants. SO1's published terms
+describe its own use of third-party data. The scope of downstream peer-ID
+disclosure remains unresolved. BDU-PI projects the verified queried Riot ID
+on the target row at render time. See [the SO1 research record](research/SO1_BATTLE_DATA_SCHEMA.md).
 Peer identity-like fields remain outside the shared projection and snapshots.
 The match image retains those rows with champion, observed team, and verified
 metrics. A profile's undocumented visibility value is neither a live-query

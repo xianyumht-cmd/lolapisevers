@@ -2,6 +2,7 @@ import json
 import unittest
 from services.cross_formatter import build_battle_v2, build_cross_pretty, BattleIdentityError
 from services.storage_governance import SNAPSHOT_MAX_BYTES
+from so1_client import LEGACY_BASIC_URL, LEGACY_HISTORY_URL, So1Client
 
 
 def game(index, queue=2400, win=True, fields=None):
@@ -28,6 +29,50 @@ class BattleModelTests(unittest.TestCase):
         self.assertIsNone(model["rows"][0]["vision"])
         self.assertNotIn("secret", str(model))
         self.assertNotIn("other-0", str(model))
+
+    def test_archive_shaped_participants_survive_adapter_and_are_minimized_by_normalization(self):
+        client = So1Client.__new__(So1Client)
+        history = [game(i, queue=2400 if i <= 12 else 440) for i in range(1, 16)]
+        for match in history:
+            match["participants"] += [
+                {"puuid": f"fixture-opponent-{i}", "championName": "FixtureHero", "teamId": 200}
+                for i in range(5)
+            ]
+            for i, participant in enumerate(match["participants"]):
+                # Duplicates are valid display values. The target uses the
+                # same stable upstream identifier throughout the history.
+                participant.update(riotIdGameName="虚构玩家・Étoile", riotIdTagline="例42",
+                                   participantId=i + 1, playerSubteamId=0)
+        responses = {
+            "server_info": {"errCode": "0", "data": {"puuid": "self", "serverId": "HN1"}},
+            "overview": {"errCode": "0", "data": {"base": {
+                "puuid": "self", "gameName": "虚构玩家・Étoile", "tagLine": "例42",
+            }, "ranked": {"queues": {}}}},
+            "match_analysis": {"errCode": "0", "data": {
+                "matchHistory": history, "statistics": {}, "relationship": [],
+            }},
+        }
+        mapped = client._build_legacy_payload({
+            endpoint: client._unwrap_new_response(response) for endpoint, response in responses.items()
+        })
+        legacy = mapped[LEGACY_HISTORY_URL]["data"]
+        self.assertEqual(legacy, history)
+        self.assertEqual(len(legacy), 15)
+        for field in ("riotIdGameName", "riotIdTagline"):
+            self.assertEqual(sum(isinstance(p[field], str) and bool(p[field])
+                                 for game in legacy for p in game["participants"]), 150)
+        basic = mapped[LEGACY_BASIC_URL]["data"]
+        pretty = build_cross_pretty("虚构玩家・Étoile#例42", "", basic, {}, legacy, [])
+        self.assertEqual(pretty["name"], "虚构玩家・Étoile#例42")
+        rows = pretty["battle_v2"]["rows"]
+        self.assertEqual(len(rows), 15)
+        for row in rows:
+            roster = row["participants"]
+            self.assertEqual([p["team"] for p in roster], [100] * 5 + [200] * 5)
+            self.assertEqual([p["target"] for p in roster], [True] + [False] * 9)
+        serialized = json.dumps(pretty, ensure_ascii=False)
+        for internal in ("riotIdGameName", "riotIdTagline", "puuid", "fixture-opponent", "participantId"):
+            self.assertNotIn(internal, serialized)
 
     def test_unknown_is_not_false_or_zero_and_arena_is_not_binary(self):
         history = [game(1, win="false", fields={"kills": None}),

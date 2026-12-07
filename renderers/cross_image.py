@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import logging
+import unicodedata
 from services.service_quality import measured
 from typing import Any, Dict, List, Optional
 
@@ -743,6 +744,17 @@ def _bdu_match_assets(
             card.text(82 + slot * 100, y, _bdu_asset_label(value, rune_names), size=16, width=96)
 
 
+def _bdu_match_identity(value: Any) -> str:
+    if not isinstance(value, str) or len(value) > 128 or value.count("#") != 1:
+        return ""
+    if any(unicodedata.category(ch) in {"Cc", "Cs", "Zl", "Zp"}
+           or unicodedata.bidirectional(ch) in {"LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI"}
+           for ch in value):
+        return ""
+    name, tag = (part.strip() for part in value.split("#", 1))
+    return f"{name}#{tag}" if name and tag else ""
+
+
 def _bdu_match(ctx: AppContext, payload: Dict[str, Any], budget: int) -> bytes:
     match = payload["view_match"]
     participants = match.get("participants") or []
@@ -751,9 +763,10 @@ def _bdu_match(ctx: AppContext, payload: Dict[str, Any], budget: int) -> bytes:
         raise ValueError("match exceeds BDU projection")
     rune_rows = tuple(runes[i:i + 6] for i in range(0, len(runes), 6)) or ([],)
     rows_y = 415 + (len(rune_rows) - 1) * 25
+    identity = _bdu_match_identity(payload.get("view_match_player"))
     card = _BattleCard(payload, f"对局详情 · 第{payload['view_match_index']}场",
                        rows_y + max(1, len(participants)) * 30 + 39,
-                       identity=payload.get("view_match_player") or payload.get("name") or "")
+                       identity=identity or "未知玩家")
     card.panel(75, 79)
     has_icon = _bdu_local_icon(ctx, card.image, _champion_icon_url(match.get("champion_id")), 30, 88, 38)
     card.text(80 if has_icon else 30, 85, match.get("champion") or "未知英雄", size=22, bold=True, width=232)
@@ -775,8 +788,15 @@ def _bdu_match(ctx: AppContext, payload: Dict[str, Any], budget: int) -> bytes:
     card.text(30, 209, "物理 / 魔法 / 真实伤害   " + types, color=_BDU_MUTED, width=658)
     _bdu_match_assets(card, ctx, match, rune_rows)
 
-    for x, title in ((30, "队伍"), (126, "玩家 / 英雄"), (338, "K / D / A"), (485, "对英雄伤害")):
-        card.text(x, rows_y - 29, title, color=_BDU_MUTED, width=196)
+    team_x, champion_x, identity_x, kda_x, damage_x, bar_x = 30, 98, 232, 434, 533, 609
+    team_width, champion_width, identity_width, kda_width, damage_width = 62, 128, 196, 93, 70
+    headers = (
+        (team_x, "队伍", team_width), (champion_x, "英雄", champion_width),
+        (identity_x, "玩家ID", identity_width), (kda_x, "K / D / A", kda_width),
+        (damage_x, "对英雄伤害", 150),
+    )
+    for x, title, width in headers:
+        card.text(x, rows_y - 29, title, color=_BDU_MUTED, width=width)
     # Team IDs are validated integers in the model. An absent or zero ID
     # is unknown and belongs after observed teams in stable input order.
     ordered = sorted(participants, key=lambda row: (not row.get("team"), row.get("team") or 0))
@@ -796,15 +816,24 @@ def _bdu_match(ctx: AppContext, payload: Dict[str, Any], budget: int) -> bytes:
         if match.get("mode") not in {"solo", "flex", "hextech", "aram"}:
             accent = _BDU_MUTED
         team_label = f"队 {team}" if type(team) is int and team > 0 else "未知"
-        card.text(30, y + 4, team_label, color=accent, width=91)
+        card.text(team_x, y + 4, team_label, color=accent, width=team_width)
         champion = str(player.get("champion") or "未知英雄")
-        card.text(126, y + 4, f"目标 · {champion}" if target else champion,
-                  width=201, bold=target, color=_BDU_ACCENT if target else _BDU_TEXT)
-        card.text(338, y + 4, _bdu_kda(player), width=136)
+        card.text(champion_x, y + 4, f"目标 · {champion}" if target else champion,
+                  width=champion_width, bold=target, color=_BDU_ACCENT if target else _BDU_TEXT)
+        if target and identity:
+            # Keep the tagline visible when the game name fills the column.
+            size = 16
+            font = load_image_font(size)
+            game_name, _, tag = identity.partition("#")
+            suffix = "#" + tag
+            available = identity_width - int(card.draw.textlength(suffix, font=font)) - 1
+            label = fit_text(card.draw, game_name, font, available) + suffix if available >= 24 else identity
+            card.text(identity_x, y + 4, label, width=identity_width, size=size, color=_BDU_ACCENT)
+        card.text(kda_x, y + 4, _bdu_kda(player), width=kda_width)
         damage = player.get("damage")
-        card.text(485, y + 4, _bdu_number(damage), width=95)
+        card.text(damage_x, y + 4, _bdu_number(damage), width=damage_width)
         if max_damage > 0 and type(damage) is int:
-            card.bar(592, y + 13, 92, damage / max_damage, _BDU_ACCENT if target else accent)
+            card.bar(bar_x, y + 13, 75, damage / max_damage, _BDU_ACCENT if target else accent)
     if not participants:
         card.text(30, rows_y + 4, "暂无参与者数据", color=_BDU_MUTED, width=659)
     return card.encode(budget)

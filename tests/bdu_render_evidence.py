@@ -11,6 +11,7 @@ import statistics
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
@@ -24,6 +25,7 @@ from services.battle_delivery import (
     BattleQueryIntent, battle_meta, format_battle_view_text, select_battle_view,
 )
 from services.cross_formatter import build_battle_v2
+from services.cross_query_service import _state, query_cross
 from services.query_delivery import image_delivery, success_envelope
 from tests.test_bdu_identity import context, profile, upstream
 from tests.test_bdu_model import game
@@ -42,6 +44,7 @@ STATIC = {
               "8139": "血之滋味", "8106": "终极猎人"},
 }
 NAME = "星界漫游者Fixture#12345"
+LONG_NAME = "星河Café・Étoile" * 7 + "#青空42"
 
 
 def render_context():
@@ -80,6 +83,12 @@ def example_history():
                           kills=5 + i % 4, deaths=i % 4, assists=i * 2,
                           totalDamageDealtToChampions=None if i % 4 == 0 and (queue != 2400 or i >= 5) else 4800 + i * 1980,
                           totalDamageTaken=5500 + i * 290, goldEarned=9800 + i * 110)
+            if i % 5 == 1:
+                player.pop("riotIdGameName")
+            elif i % 5 == 2:
+                player.pop("riotIdTagline")
+            elif i % 5 == 3:
+                player.update(riotIdGameName=["malformed-fixture"], riotIdTagline="")
         if queue == 1700:
             item["gameMode"] = "CHERRY"
         history.append(item)
@@ -105,13 +114,20 @@ def payloads():
         yield view, select_battle_view(battle, BattleQueryIntent(view=view), name=NAME), (
             GUIDANCE if view in {"overview", "list"} else ()
         )
-    for mode in ("hextech", "solo", "arena"):
+    for mode in ("hextech", "solo", "aram", "arena", "flex"):
         row = next(row for row in battle["battle_v2"]["rows"] if row["mode"] == mode)
         detail = select_battle_view(
             battle, BattleQueryIntent(view="match", mode=mode, match_index=1), name=NAME,
             match_key=(row["platform_id"], row["match_id"]),
         )
         yield "match_" + mode, detail, ()
+        if mode == "hextech":
+            yield "match_long_id", {**detail, "name": LONG_NAME, "view_match_player": LONG_NAME}, ()
+            yield "match_missing_id", {**detail, "name": "", "view_match_player": ""}, ()
+            yield "match_historical", {
+                **detail, "source": "snapshot", "is_stale": True,
+                "snapshot_updated_at": "2026-12-06 12:30:00+08:00",
+            }, ()
 
 
 def latency(samples: list[float]) -> dict:
@@ -190,6 +206,24 @@ async def measure_delivery(iterations: int) -> dict:
         }
 
 
+async def measure_storage() -> dict:
+    game_name, tag = NAME.split("#")
+    basic = profile(gameName=game_name, tagLine=tag, name=NAME, puuid="self",
+                    _resolved_puuid="self", privacy="PUBLIC")
+    ctx = context(upstream(basic, example_history()))
+    ctx.cross_cache = render_context().cross_cache
+    ctx.ensure_db.return_value = object()
+    with patch("services.cross_query_service.upsert_cross_snapshot", new=AsyncMock()) as save:
+        cached = await query_cross(ctx, name=NAME, region=None, output_format="pretty")
+        await asyncio.gather(*_state(ctx).writes)
+    snapshot = save.await_args.kwargs["payload_pretty"]
+    return {
+        "business_payload_json_bytes": len(JSONResponse(cached).body),
+        "snapshot_payload_json_bytes": len(JSONResponse(snapshot).body),
+        "snapshot_raw_retained": save.await_args.kwargs["payload_raw"] is not None,
+    }
+
+
 def measure(output: Path, iterations: int):
     output.mkdir(parents=True, exist_ok=True)
     ctx = render_context()
@@ -199,24 +233,34 @@ def measure(output: Path, iterations: int):
         for _ in range(3):
             build_bdu_image_response(ctx, payload, text, annotations)
         elapsed = []
+        cpu_start = time.process_time()
         for _ in range(iterations):
             start = time.perf_counter()
             result = build_bdu_image_response(ctx, payload, text, annotations)
             elapsed.append((time.perf_counter() - start) * 1000)
             if result.status_code != 200:
                 raise RuntimeError(f"No {case} image")
+        cpu_ms = (time.process_time() - cpu_start) * 1000
         (output / f"{case}.png").write_bytes(result.body)
         with Image.open(io.BytesIO(result.body)) as png:
             size = png.size
+            encoding = png.mode
         delivery = image_delivery(result.body, mime_type="image/png", filename="battle-fixture.png")
         envelope = success_envelope(feature="battle", delivery=delivery, meta=battle_meta(payload, canonical=True),
                                     protocol="lol-query.v1", server_request_id="fixture-render-sample")
         report[case] = {
-            **latency(elapsed), "dimensions": size, "png_bytes": len(result.body),
+            **latency(elapsed), "dimensions": size, "png_mode": encoding, "png_bytes": len(result.body),
+            "base64_bytes": 4 * math.ceil(len(result.body) / 3),
             "response_bytes": len(JSONResponse(envelope).body),
+            "cpu_ms_per_render": round(cpu_ms / iterations, 2),
+            "cpu_percent_of_one_core": round(100 * cpu_ms / sum(elapsed), 1),
         }
         print(case, report[case], flush=True)
-    summary = {"views": report, "controlled_match_route": asyncio.run(measure_delivery(min(iterations, 20)))}
+    summary = {
+        "views": report,
+        "controlled_match_route": asyncio.run(measure_delivery(min(iterations, 20))),
+        "storage": asyncio.run(measure_storage()),
+    }
     with contextlib.suppress(ImportError):
         import resource
 
