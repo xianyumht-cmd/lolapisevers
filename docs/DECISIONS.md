@@ -229,8 +229,25 @@ Default to a compact dark overview of the latest 15 records with one visible
 match, prominent last-game activity and deterministic summary. Time/help are
 text-only. Detailed requests reuse the validated model rather than fetching
 extra upstream data. Retain stable opaque list contexts and the existing DLM
-policy; do not persist raw participant dumps. Treat unknown privacy and
-identity mismatch as denial/failure, not a reason to serve a historical result.
+policy; do not persist raw participant dumps. Identity mismatch is a
+failure, not a reason to serve a historical result.
 Use fresh authorization plus a classified transient history error for fallback.
+The original PUBLIC-only live check is superseded by the compatibility
+correction below.
 No new paid dependencies or databases. Live public-enum and load acceptance
 remain distinct from synthetic CI evidence.
+
+
+## 2026-12-07 — CPP and upstream response contract correction
+
+The owner confirmed BDU must not reduce existing legitimate query coverage
+through an invented metadata policy. Split identity validation from upstream
+access decisions. Do not require the undocumented PUBLIC enum for processing
+an otherwise successful authorized live response; explicit upstream refusals
+are not successes, even when they carry embedded data. Preserve existing
+historical admission limits, identity consistency and all BDU views.
+No new access method, credential strategy, data exposure to third parties
+beyond the existing delivery surface, or GroupGuard protocol change.
+The field's actual semantics and live authorized-use acceptance remain
+unverified. This supersedes the earlier live PUBLIC-only design; AGENTS.md
+CPP requires old/new compatibility tests before publication.

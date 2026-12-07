@@ -290,7 +290,8 @@ A list response may include `meta.battle_context` (opaque 32-character
 URL-safe token); send it as `parameters.battle_context` on a subsequent tail
 request to select a stable match. Token expiry or mismatch produces an explicit
 validation error, never an index shift. This context is not permission; each
-data result must pass the service's current public-access policy. The consumer
+data result must respect upstream access decisions and identity validation.
+Undocumented optional metadata is not an independent live denial code. The consumer
 keeps tokens isolated and does not include QQ identities in the API parameters.
 Time/help return text even when image is preferred, subject to declared text
 capability. Other views honor the existing delivery preference.

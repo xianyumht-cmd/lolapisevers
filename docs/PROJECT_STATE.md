@@ -1,26 +1,30 @@
 # Project state
 
-## BDU — 2026-12-07, active development (Issue #131)
+## BDU — 2026-12-07, release and compatibility correction (Issue #131)
 
-PR #132 (feat/bdu-battle-data), counterpart groupguard-system PR #102.
-The candidate implements service-owned query tails, 15-match validated model,
-compact default overview, list/ranked/champions/performance/mode/match views,
-local help and text-only lastGameDate (two existing SO1 player calls in pure
-transport). Index context uses opaque 5-minute tokens and platform/gameId
-pairs. All group views share bounded 60s-or-shorter data cache, bounded
-singleflight and authorization revocation; activity-only cache is at most 30s.
-Snapshot writes contain pretty-only data, use observed timestamps, retain DLM
-limits and use bounded async admission. Only a fresh matching PUBLIC overview
-and typed transient history failure may admit a current identity-bound
-snapshot; older unbound snapshots are not trusted. Explicit denial or ambiguous
-business refusal never falls back. No private player data is published; raw
-legacy envelope retains known anonymous game metrics for other participants.
-The only real uploaded sample indicated PRIVATE, not proof of PUBLIC enum
-semantics. Authorized public production sample, exact-head integration,
-real load/P95 and actual updater/production acceptance remain unverified.
-Candidate c75d07176e8c passed four workflows; Windows synthetic overview
-36,584 bytes / 71.4 ms (one fixture, not P95). Later changes require own CI.
-No production deployment or new accepted Release in this checkpoint.
+PR #132 merged at e40bef75ec0260a283993479a26b166d949605f1. Formal V3
+Release lolapi-e40bef75ec02 was published by run 47777662472; GroupGuard
+PR #102 merged at 4d781b52697e2e7723e0d7e403deca3a3c0c9c2d, main
+self-update artifact run 47777875140 succeeded. Host installation and live
+acceptance have not been performed here.
+
+The released BDU added compact overview, verified 15-match model, extended
+views, time/help text, shared caches, bounded singleflight, stable match
+context and DLM-compatible snapshots. Windows synthetic evidence: 667 tests,
+36,584-byte overview at 70.6 ms, 80,052-byte 15x24 snapshot; not live P95.
+
+Owner correction: the undocumented PUBLIC-only live metadata check was an
+unapproved product regression. The interface must process authorized,
+successful upstream results, verify identity and compute/render them
+correctly; do not infer a denial from an undocumented optional enum.
+Correction branch fix/bdu-response-compatibility began at e40bef75ec02;
+first implementation ffd33845340f4c5828fc2ecc779142d42da921ec.
+Actual upstream refusal, identity checks, anonymous peer projection, and
+existing historical snapshot admission/retention boundaries remain intact.
+No GroupGuard changes or new protocol/configuration. Provider enum semantics
+and permission to redistribute data remain unverified by live evidence;
+use only authorized fixtures for acceptance. Correction release is pending
+exact-head CI and V3 publication at this checkpoint.
 
 ## 2026-12-04 — LolBan 登录提示造成 HTTP 503
 

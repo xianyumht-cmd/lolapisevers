@@ -205,9 +205,12 @@ The original ProgramData update-state.json and github-release-token.txt remain i
   first; new tail requests must not be silently interpreted by an old backend.
 - Verify ordinary query, time text, list plus third-match selection, region and
   mode filters, text/image fallback, cache source and data timestamp. Use
-  operator-authorized public samples only. Verify explicit refusal has no
-  image, raw payload, cache or snapshot disclosure. The uploaded PRIVATE sample
-  is not a public fixture.
+  operator-authorized samples only, including success with optional metadata
+  absent or unknown. Verify explicit refusal has no image, raw payload, cache
+  or snapshot disclosure. A returned PRIVATE label alone does not establish
+  permission to redistribute data; use fixtures with confirmed authorization.
+  The compatibility correction only changes lolapisevers; the existing
+  GroupGuard 4d781b52697e build remains compatible.
 - Verify real cold/warm query and end-to-end P95, image bytes, snapshot writes
   and fallback under network failure, plus exact commit/build identity. No
   new secrets/configuration, no bulk delete or production restart in this PR.

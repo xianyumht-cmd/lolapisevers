@@ -205,3 +205,19 @@ The owner reported ~3.2 GB storage growth on 4e86369c2fd2. db.py at that commit 
 ## 2026-12-02 — Moving updater staging into project/data can destroy the active deployment
 
 The embedded V3 deployment script explicitly backs up the complete data directory after stopping production, checks out the new commit, then removes and restores each backed-up path. Staging inside that tree would recursively include the deployment itself and put its executable/logs in the restore path. Preserve a separate sibling deployment root, preserve old updater control state until older rollback releases are retired, and never infer safe migration from directory names alone. The first transition is launched by the old updater; the verified package itself must specify safe default backup and candidate paths. New storage inventory must report legacy/external paths rather than claiming all data has moved.
+
+
+## 2026-12-07 — BDU green CI missed a product compatibility regression
+
+- Symptom: the formal e40bef75ec02 release denied otherwise successful live
+  responses unless profile metadata was exactly PUBLIC. The owner had not
+  approved this new business gate.
+- Cause: identity correctness, upstream response status and an undocumented
+  privacy enum were conflated; tests encoded the newly invented policy
+  instead of comparing prior legitimate success cases.
+- Prevention: CPP in AGENTS.md. Validate identity independently, respect actual
+  upstream refusal and applicable data-use restrictions, test old/new
+  authorized success with varied optional metadata and failure with embedded
+  data. Separate live delivery from historical storage/reuse; do not broaden
+  snapshot eligibility as an incidental compatibility fix. CI success is
+  evidence of test execution, not proof of a correct product contract.
