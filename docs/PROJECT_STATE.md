@@ -1,5 +1,15 @@
 # Project state
 
+## BDU — 2026-12-07, active development (Issue #131)
+
+The first candidate adds a bounded server-owned query-tail parser, an opt-in
+delivery acknowledgement, and local text help; existing name/region callers
+remain unchanged. Recognized unfinished views are explicitly rejected rather
+than silently interpreted as a region. No complete BDU result, performance
+claim, production deployment, or new Release is accepted yet. Identity and
+permission validation, shared data model, time-only upstream path, all product
+renderers, storage lifecycle, integration and release acceptance remain open.
+
 ## 2026-12-04 — LolBan 登录提示造成 HTTP 503
 
 - 事故基线已核对：PR #129 合并提交 `779a1d5cd272741031dd49b0e2cda4b37fcd6ff2`，正式 V3 Release `lolapi-779a1d5cd272` 含 ZIP 和匹配的 metadata。部署日期来自用户的生产证据。

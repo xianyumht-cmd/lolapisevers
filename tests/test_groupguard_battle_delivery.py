@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi.responses import JSONResponse, Response
 
 from routers.groupguard_delivery import groupguard_query
-from services.battle_delivery import battle_meta, format_battle_text
+from services.battle_delivery import battle_meta, format_battle_text, parse_battle_query_tail
 from services.query_delivery import DELIVERY_PROTOCOL
 
 
@@ -129,6 +129,52 @@ class GroupGuardBattleDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(body["ok"])
         self.assertEqual(body["error"]["code"], "invalid_query")
         self.assertIn("玩家ID", body["error"]["user_message"])
+
+    async def test_bdu_help_does_not_query_or_render(self):
+        with patch("routers.groupguard_delivery.query_cross", new=AsyncMock()) as query, patch(
+            "routers.groupguard_delivery._render_feature_image", new=AsyncMock()
+        ) as render:
+            response = await groupguard_query(request_with_ctx(), {
+                "feature": "battle", "parameters": {"query_tail": "帮助"},
+                "preferred": "image", "capabilities": {"text": True, "image": True},
+            })
+        query.assert_not_awaited()
+        render.assert_not_awaited()
+        body = decode(response)
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["meta"]["battle_query_version"], 1)
+        self.assertEqual(body["delivery"]["segments"][0]["type"], "text")
+        self.assertIn("时间", body["delivery"]["segments"][0]["text"])
+
+    async def test_bdu_unfinished_and_unknown_suffix_never_fall_through(self):
+        with patch("routers.groupguard_delivery.query_cross", new=AsyncMock()) as query:
+            for tail in ("海克斯 表现", "时间", "不存在的后缀"):
+                response = await groupguard_query(request_with_ctx(), {
+                    "feature": "battle",
+                    "parameters": {"name": "测试玩家#12345", "query_tail": tail},
+                })
+                self.assertEqual(response.status_code, 400)
+                self.assertFalse(decode(response)["ok"])
+        query.assert_not_awaited()
+
+    def test_bdu_tail_parser(self):
+        for tail, expected in [
+            ("", ("", "overview", "", None)),
+            ("艾欧尼亚", ("HN1", "overview", "", None)),
+            ("黑色玫瑰 海克斯 第三场", ("HN10", "match", "hextech", 3)),
+            ("单双排 英雄", ("", "champions", "solo", None)),
+            ("第15场", ("", "match", "", 15)),
+            ("时间", ("", "time", "", None)),
+        ]:
+            with self.subTest(tail=tail):
+                intent = parse_battle_query_tail(tail)
+                self.assertEqual((intent.region, intent.view, intent.mode, intent.match_index), expected)
+        for tail in ("第0场", "第16场", "第十六场", "海克斯 灵活", "列表 英雄",
+                     "海克斯 时间", "未知大区", "x" * 129, "海克斯\n表现"):
+            with self.subTest(tail=tail), self.assertRaises(ValueError):
+                parse_battle_query_tail(tail)
+        with self.assertRaises(ValueError):
+            parse_battle_query_tail("艾欧尼亚", region="HN10")
 
     def test_snapshot_text_and_meta_are_channel_neutral(self):
         payload = {

@@ -15,7 +15,10 @@ from routers.aram_augments import _build_cached_image_response
 from services.service_quality import bind_request, mark_result, mark_delivery, mark_query_failure, delivery_timing, measured
 from services.api_parser_center import LolBanQueryError
 from services.aram_augments_service import query_aram_augments
-from services.battle_delivery import battle_meta, format_battle_text
+from services.battle_delivery import (
+    BATTLE_QUERY_VERSION, battle_help_text, battle_meta,
+    format_battle_text, parse_battle_query_tail,
+)
 from services.contact_risk_report_delivery import (
     contact_risk_report_meta,
     format_contact_risk_report_text,
@@ -286,21 +289,46 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
                 parameters.get("name") or parameters.get("player_id") or ""
             ).strip()
             region = str(parameters.get("region") or "").strip() or None
-            if not name:
-                return _json_error(
-                    feature=feature,
-                    status_code=400,
-                    message="请输入玩家ID，例如：张三#12345",
-                    client_request_id=client_request_id,
-                    server_request_id=server_request_id,
+            # Only opt-in consumers send query_tail. Keep legacy name/region
+            # behavior unchanged until the remaining BDU views are ready.
+            has_tail = "query_tail" in parameters
+            intent = None
+            if has_tail:
+                try:
+                    intent = parse_battle_query_tail(parameters["query_tail"], region=region or "")
+                except ValueError as exc:
+                    return _json_error(
+                        feature=feature, status_code=400, message=str(exc),
+                        client_request_id=client_request_id, server_request_id=server_request_id,
+                    )
+                region = intent.region or None
+            if intent is not None and intent.view == "help":
+                payload = {"source": "local", "battle_query_version": BATTLE_QUERY_VERSION}
+                text = battle_help_text()
+                preferred = "text"
+            else:
+                if not name:
+                    return _json_error(
+                        feature=feature,
+                        status_code=400,
+                        message="请输入玩家ID，例如：张三#12345",
+                        client_request_id=client_request_id,
+                        server_request_id=server_request_id,
+                    )
+                if intent is not None and (intent.view != "overview" or intent.mode):
+                    # Draft foundation: never turn a recognized but unfinished
+                    # suffix into an unrelated ordinary query.
+                    return _json_error(
+                        feature=feature, status_code=400,
+                        message="该战绩查询内容尚未启用",
+                        client_request_id=client_request_id, server_request_id=server_request_id,
+                    )
+                payload = await query_cross(
+                    ctx, name=name, region=region, output_format="pretty",
                 )
-            payload = await query_cross(
-                ctx,
-                name=name,
-                region=region,
-                output_format="pretty",
-            )
-            text = format_battle_text(payload)
+                if has_tail:
+                    payload = {**payload, "battle_query_version": BATTLE_QUERY_VERSION}
+                text = format_battle_text(payload)
         else:
             hero = str(parameters.get("hero") or "").strip()
             if not hero:
