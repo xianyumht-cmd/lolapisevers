@@ -85,6 +85,15 @@ class TTLCache:
             remain = max(int(item.expires_at - now), 0)
             return item.value, remain
 
+    def discard_prefix(self, prefix: str) -> None:
+        """Invalidate a bounded family of cache keys without extending TTL."""
+        with self._lock:
+            self._purge_expired_locked(time.monotonic())
+            for key in list(self._data):
+                if key.startswith(prefix):
+                    self._data.pop(key, None)
+            self._compact_expiry_heap_locked()
+
     def contains(self, key: str) -> bool:
         """判断缓存键是否有效。"""
         return self.get(key) is not None

@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import requests
 
 from routers.health import _so1_dependency
-from so1_client import So1ClientError
+from so1_client import So1ClientError, So1TransientError
 from so1_pure_client import So1PureClient
 
 
@@ -65,6 +65,21 @@ class PureSafetyTests(unittest.IsolatedAsyncioTestCase):
             self.client._post_sync(session, "/fixture", {}, sign=False)
         self.assertIs(session.post.call_args.kwargs["verify"], True)
         self.assertIs(session.post.call_args.kwargs["allow_redirects"], False)
+
+    def test_only_unambiguous_gateway_failure_is_transient(self):
+        session = MagicMock()
+        response = session.post.return_value
+        response.status_code = 503
+        response.json.side_effect = ValueError("not JSON")
+        with self.assertRaises(So1TransientError):
+            self.client._post_sync(session, "/fixture", {}, sign=False)
+        response.json.side_effect = None
+        response.json.return_value = {"errCode": "ERR_FORBIDDEN"}
+        for status in (403, 429, 503):
+            response.status_code = status
+            with self.assertRaises(So1ClientError) as caught:
+                self.client._post_sync(session, "/fixture", {}, sign=False)
+            self.assertNotIsInstance(caught.exception, So1TransientError)
 
     async def test_probe_reports_verified_authentication_and_is_cached(self):
         expected = {"browser_up": True, "session_authenticated": True,

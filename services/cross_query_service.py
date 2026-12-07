@@ -15,6 +15,7 @@ from services.cross_formatter import (
 from services.cross_snapshot_service import get_cross_snapshot, upsert_cross_snapshot
 from services.lol_static import REGION_CODE_NAMES, format_last_game_activity, last_game_timestamp_ms, resolve_region_display
 from so1_client import So1ClientError
+from services.storage_governance import SNAPSHOT_MAX_AGE_DAYS
 
 logger = logging.getLogger("LOLDataSystem")
 
@@ -64,18 +65,19 @@ class BattleBusyError(RuntimeError):
 
 
 class _BattleState:
-    def __init__(self) -> None:
-        self.data = TTLCache(ttl_seconds=60, max_size=128)
-        self.activity = TTLCache(ttl_seconds=30, max_size=128)
+    def __init__(self, cache_seconds: int) -> None:
+        self.data = TTLCache(ttl_seconds=max(0, min(cache_seconds, 60)), max_size=128)
+        self.activity = TTLCache(ttl_seconds=max(0, min(cache_seconds, 30)), max_size=128)
         self.revoked = TTLCache(ttl_seconds=120, max_size=512)
         self.inflight: Dict[str, asyncio.Task] = {}
+        self.invalidated: set[asyncio.Task] = set()
         self.writes: set[asyncio.Task] = set()
 
 
 def _state(ctx: AppContext) -> _BattleState:
     state = getattr(ctx, "_battle_state", None)
     if state is None:
-        state = _BattleState()
+        state = _BattleState(int(ctx.config.cache_seconds))
         ctx._battle_state = state
     return state
 
@@ -103,12 +105,21 @@ def _cache_key(name: str, region: str) -> str:
 
 
 def _mark_revoked(state: _BattleState, name: str) -> None:
-    state.revoked.set(_canonical_name(name), time.monotonic())
+    canonical = _canonical_name(name)
+    state.revoked.set(canonical, time.monotonic())
+    prefix = canonical + "|"
+    state.data.discard_prefix(prefix)
+    state.activity.discard_prefix(prefix)
+    # Denial must also invalidate overlapping flights, even if a bounded
+    # revocation cache later evicts its marker under load.
+    for key, task in state.inflight.items():
+        if key.partition(":")[2].startswith(prefix):
+            state.invalidated.add(task)
 
 
 def _check_fresh_authorization(state: _BattleState, name: str, started: float) -> None:
     revoked = state.revoked.get(_canonical_name(name))
-    if type(revoked) in (int, float) and revoked >= started:
+    if asyncio.current_task() in state.invalidated or (type(revoked) in (int, float) and revoked >= started):
         raise BattleAccessError()
 
 
@@ -137,6 +148,7 @@ async def _singleflight(state: _BattleState, key: str, factory) -> Dict[str, Any
         def finished(done):
             if state.inflight.get(key) is done:
                 state.inflight.pop(key, None)
+            state.invalidated.discard(done)
             if not done.cancelled():
                 done.exception()  # Consume a failure even if all waiters cancelled.
 
@@ -194,9 +206,10 @@ async def query_cross_time(ctx: AppContext, *, name: str, region: Optional[str])
     for cache in (state.data, state.activity):
         cached = _cached(state, cache, key, name)
         if cached is not None:
-            return {k: cached[k] for k in ("name", "region", "last_online_time", "last_game_time_ms",
-                                          "data_updated_at_ms", "source", "is_stale",
-                                          "identity_verified", "raw_ok", "cache_expires_in")}
+            return {**{k: cached.get(k) for k in (
+                "name", "region", "last_online_time", "last_game_time_ms",
+                "data_updated_at_ms", "source", "cache_origin", "is_stale",
+                "identity_verified", "raw_ok", "cache_expires_in")}, "history_available": False}
     async def fetch():
         started = time.monotonic()
         profile_query = getattr(ctx.so1_client, "query_profile", None)
@@ -212,6 +225,7 @@ async def query_cross_time(ctx: AppContext, *, name: str, region: Optional[str])
             _mark_revoked(state, name)
             raise
         result = _activity_payload(name, region_str, basic)
+        result["cache_expires_in"] = state.activity.ttl_seconds
         state.activity.set(key, (started, result))
         return result
     return await _singleflight(state, "time:" + key, fetch)
@@ -224,7 +238,10 @@ async def _recover_history(ctx: AppContext, name: str, region: str, basic: Dict[
     db = getattr(ctx, "db", None)
     row = await get_cross_snapshot(db, query_name=name, region=region or "AUTO") if db else None
     cached = row.get("payload_pretty") if isinstance(row, dict) and row.get("is_success") else None
-    if (isinstance(cached, dict) and cached.get("identity_verified") is True
+    observed = cached.get("data_updated_at_ms") if isinstance(cached, dict) else None
+    age_ms = int(time.time() * 1000) - observed if type(observed) is int else -1
+    if (0 <= age_ms <= SNAPSHOT_MAX_AGE_DAYS * 86400 * 1000
+            and isinstance(cached, dict) and cached.get("identity_verified") is True
             and cached.get("snapshot_identity_binding") == _identity_binding(basic)
             and isinstance(cached.get("battle_v2"), dict)
             and cached["battle_v2"].get("version") == 2):
@@ -236,7 +253,7 @@ async def _recover_history(ctx: AppContext, name: str, region: str, basic: Dict[
             "winrate_recent": cached.get("winrate_recent", "未知"),
             "avg_kda_recent": cached.get("avg_kda_recent"),
             "source": "snapshot", "is_stale": True, "history_available": True,
-            "snapshot_updated_at": format_last_game_activity(cached.get("data_updated_at_ms")),
+            "snapshot_updated_at": format_last_game_activity(observed) + "+08:00",
             "errors": [{"message": "近期详细战绩来自历史快照"}], "cache_expires_in": 0,
         }
     return {**pretty, "source": "live", "history_available": False,
@@ -274,7 +291,7 @@ async def query_cross(ctx: AppContext, *, name: str, region: Optional[str], outp
             _check_fresh_authorization(state, name, started)
             pretty.update(source="live", is_stale=False, snapshot_updated_at="",
                           data_updated_at_ms=int(time.time() * 1000), identity_verified=True,
-                          cache_expires_in=60)
+                          cache_expires_in=state.data.ttl_seconds)
             if partial:
                 result = await _recover_history(ctx, name, region_str, basic, rank, pretty)
                 _check_fresh_authorization(state, name, started)

@@ -1,4 +1,5 @@
 import asyncio
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -144,10 +145,26 @@ class BattleIdentityTests(unittest.IsolatedAsyncioTestCase):
             snapshot = {"is_success": True, "payload_pretty": {
                 "identity_verified": True, "snapshot_identity_binding": binding,
                 "battle_v2": {"version": 2, "rows": [], "ranked": []},
-                "data_updated_at_ms": 1780000000000,
+                "data_updated_at_ms": int(time.time() * 1000) - 60_000,
             }}
             with patch("services.cross_query_service.get_cross_snapshot",
                        new=AsyncMock(return_value=snapshot)):
                 data = await query_cross(ctx, name="Fixture#12345", region=None, output_format="pretty")
             self.assertEqual(data["is_stale"], expect_stale)
             self.assertEqual(data["last_game_time_ms"], 1780000000000)
+
+
+    async def test_fresh_denial_invalidates_cached_aliases_and_activity(self):
+        ctx = context(upstream())
+        with patch("services.cross_formatter.get_static_lol_data", return_value={}):
+            await query_cross(ctx, name="Fixture#12345", region="HN1", output_format="pretty")
+            await query_cross(ctx, name="Fixture#12345", region=None, output_format="pretty")
+            ctx.so1_client.query_summoner.return_value = upstream(profile(privacy="PRIVATE"))
+            with self.assertRaises(BattleAccessError):
+                await query_cross(ctx, name="fixture#12345", region=None, output_format="raw")
+            self.assertEqual(len(_state(ctx).data), 0)
+            with self.assertRaises(BattleAccessError):
+                await query_cross_time(ctx, name="Fixture#12345", region="艾欧尼亚")
+            self.assertEqual(len(_state(ctx).activity), 0)
+            if _state(ctx).writes:
+                await asyncio.gather(*list(_state(ctx).writes))

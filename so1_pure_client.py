@@ -270,6 +270,14 @@ class So1PureClient(So1Client):
         r = sess.post(SO1_API_BASE + path, data=payload.encode("utf-8"),
                       headers=headers, timeout=timeout, verify=True, allow_redirects=False)
         if r.status_code in (502, 503, 504):
+            # A structured business refusal must not be reclassified as a
+            # recoverable outage merely because its HTTP status is 5xx.
+            try:
+                error_payload = r.json()
+            except ValueError:
+                error_payload = None
+            if isinstance(error_payload, dict) and ("errCode" in error_payload or "code" in error_payload):
+                raise So1ClientError("so1 upstream rejected request")
             raise So1TransientError("so1 temporary transport failure")
         if not 200 <= r.status_code < 300:
             raise So1ClientError(f"so1 HTTP {r.status_code}")

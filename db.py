@@ -351,11 +351,11 @@ class Database:
                     (query_name, region, display_name, payload_pretty, payload_raw, is_success, updated_at)
                     VALUES (%s, %s, %s, %s, %s, %s, %s)
                     ON DUPLICATE KEY UPDATE
-                        display_name = VALUES(display_name),
-                        payload_pretty = VALUES(payload_pretty),
-                        payload_raw = VALUES(payload_raw),
-                        is_success = VALUES(is_success),
-                        updated_at = VALUES(updated_at)
+                        display_name = IF(VALUES(updated_at) >= updated_at, VALUES(display_name), display_name),
+                        payload_pretty = IF(VALUES(updated_at) >= updated_at, VALUES(payload_pretty), payload_pretty),
+                        payload_raw = IF(VALUES(updated_at) >= updated_at, VALUES(payload_raw), payload_raw),
+                        is_success = IF(VALUES(updated_at) >= updated_at, VALUES(is_success), is_success),
+                        updated_at = GREATEST(updated_at, VALUES(updated_at))
                     """,
                     (query_name, region, display_name, pretty_text, raw_text, 1 if is_success else 0, ts),
                 )
