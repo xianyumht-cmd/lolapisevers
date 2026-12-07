@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import requests
 
 from routers.health import _so1_dependency
-from so1_client import So1ClientError
+from so1_client import So1ClientError, So1TransientError
 from so1_pure_client import So1PureClient
 
 
@@ -66,6 +66,21 @@ class PureSafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(session.post.call_args.kwargs["verify"], True)
         self.assertIs(session.post.call_args.kwargs["allow_redirects"], False)
 
+    def test_only_unambiguous_gateway_failure_is_transient(self):
+        session = MagicMock()
+        response = session.post.return_value
+        response.status_code = 503
+        response.json.side_effect = ValueError("not JSON")
+        with self.assertRaises(So1TransientError):
+            self.client._post_sync(session, "/fixture", {}, sign=False)
+        response.json.side_effect = None
+        response.json.return_value = {"errCode": "ERR_FORBIDDEN"}
+        for status in (403, 429, 503):
+            response.status_code = status
+            with self.assertRaises(So1ClientError) as caught:
+                self.client._post_sync(session, "/fixture", {}, sign=False)
+            self.assertNotIsInstance(caught.exception, So1TransientError)
+
     async def test_probe_reports_verified_authentication_and_is_cached(self):
         expected = {"browser_up": True, "session_authenticated": True,
                     "reason": "authenticated"}
@@ -111,6 +126,20 @@ class PureSafetyTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.client, "_ensure_login", new_callable=AsyncMock) as login:
             await self.client.init_browser()
             login.assert_awaited_once_with(self.client._accounts[0])
+
+    async def test_profile_only_uses_two_player_requests(self):
+        responses = [
+            {"errCode": "0000", "data": {"puuid": "fixture", "serverId": "HN1"}},
+            {"errCode": "0000", "data": {"base": {"puuid": "fixture", "gameName": "Fixture",
+                "tagLine": "12345", "privacy": "PUBLIC"}}},
+        ]
+        with patch.object(self.client, "_ensure_login", new=AsyncMock(return_value=())), patch.object(
+            self.client, "_post", new=AsyncMock(side_effect=responses)
+        ) as post:
+            result = await self.client.query_profile("Fixture#12345")
+        self.assertEqual(result["_resolved_puuid"], "fixture")
+        self.assertEqual([call.args[1] for call in post.await_args_list],
+                         ["/league/player/server_info", "/league/player/overview"])
 
     async def test_query_rejection_does_not_rotate_to_another_account(self):
         with patch.object(self.client, "_query_with_account", new_callable=AsyncMock,

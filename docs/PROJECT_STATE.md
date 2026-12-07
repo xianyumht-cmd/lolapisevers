@@ -1,5 +1,27 @@
 # Project state
 
+## BDU — 2026-12-07, active development (Issue #131)
+
+PR #132 (feat/bdu-battle-data), counterpart groupguard-system PR #102.
+The candidate implements service-owned query tails, 15-match validated model,
+compact default overview, list/ranked/champions/performance/mode/match views,
+local help and text-only lastGameDate (two existing SO1 player calls in pure
+transport). Index context uses opaque 5-minute tokens and platform/gameId
+pairs. All group views share bounded 60s-or-shorter data cache, bounded
+singleflight and authorization revocation; activity-only cache is at most 30s.
+Snapshot writes contain pretty-only data, use observed timestamps, retain DLM
+limits and use bounded async admission. Only a fresh matching PUBLIC overview
+and typed transient history failure may admit a current identity-bound
+snapshot; older unbound snapshots are not trusted. Explicit denial or ambiguous
+business refusal never falls back. No private player data is published; raw
+legacy envelope retains known anonymous game metrics for other participants.
+The only real uploaded sample indicated PRIVATE, not proof of PUBLIC enum
+semantics. Authorized public production sample, exact-head integration,
+real load/P95 and actual updater/production acceptance remain unverified.
+Candidate c75d07176e8c passed four workflows; Windows synthetic overview
+36,584 bytes / 71.4 ms (one fixture, not P95). Later changes require own CI.
+No production deployment or new accepted Release in this checkpoint.
+
 ## 2026-12-04 — LolBan 登录提示造成 HTTP 503
 
 - 事故基线已核对：PR #129 合并提交 `779a1d5cd272741031dd49b0e2cda4b37fcd6ff2`，正式 V3 Release `lolapi-779a1d5cd272` 含 ZIP 和匹配的 metadata。部署日期来自用户的生产证据。

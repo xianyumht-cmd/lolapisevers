@@ -15,6 +15,7 @@ from renderers.image_utils import (
 
 
 _TITLES = {
+    "battle": "战绩数据分析",
     "lolban": "账号封禁查询",
     "scammer": "骗子信息查询",
     "peer": "同行信息查询",

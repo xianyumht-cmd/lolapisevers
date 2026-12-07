@@ -18,11 +18,13 @@ async def upsert_cross_snapshot(
     region: str,
     display_name: str,
     payload_pretty: Dict[str, Any],
-    payload_raw: Dict[str, Any],
+    payload_raw: Optional[Dict[str, Any]],
 ) -> None:
     if db is None:
         return
     try:
+        observed_ms = payload_pretty.get("data_updated_at_ms")
+        observed_at = datetime.fromtimestamp(observed_ms / 1000) if type(observed_ms) is int else datetime.now()
         await asyncio.to_thread(
             db.upsert_cross_snapshot,
             query_name=query_name,
@@ -31,7 +33,7 @@ async def upsert_cross_snapshot(
             payload_pretty=payload_pretty,
             payload_raw=payload_raw,
             is_success=True,
-            updated_at=datetime.now(),
+            updated_at=observed_at,
         )
     except Exception as exc:
         # Persistence is an optional fallback, never the live-query result.

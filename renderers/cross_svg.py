@@ -49,7 +49,7 @@ def build_cross_svg_response(payload: Dict[str, Any]) -> Response:
         f'<text x="{padding}" y="114" font-size="20" fill="#2d3648">玩家：{esc(name_text)}</text>',
         f'<text x="{padding}" y="150" font-size="20" fill="#2d3648">大区：{esc(region_text)}    等级：{esc(level_text)}</text>',
         f'<text x="{padding}" y="186" font-size="20" fill="#2d3648">段位：{esc(rank_text)}</text>',
-        f'<text x="{padding}" y="222" font-size="18" fill="#5d677a">最后在线：{esc(last_online)}</text>',
+        f'<text x="{padding}" y="222" font-size="18" fill="#5d677a">最后对局：{esc(last_online)}</text>',
         f'<line x1="{padding}" y1="{header_height - 18}" x2="{width - padding}" y2="{header_height - 18}" stroke="#e0e5ed" stroke-width="2"/>',
     ]
     if not rows:

@@ -13,6 +13,10 @@ class So1ClientError(Exception):
     pass
 
 
+class So1TransientError(So1ClientError):
+    """A narrowly identified transport failure, never an access refusal."""
+
+
 LEGACY_BASIC_URL = "https://ww1.lolso1.com/game-lol/customize-summoner-basic-by-name-region"
 LEGACY_RANKED_URL = "https://ww1.lolso1.com/game-lol/origin-summoner-ranked-stats"
 LEGACY_HISTORY_URL = "https://ww1.lolso1.com/game-lol/customize-normal-match-history-simplified"
@@ -497,6 +501,12 @@ class So1Client:
             queues = []
 
         basic_data = dict(base)
+        # Keep independent server-resolution evidence for the service gate.
+        server = responses.get("server_info") or {}
+        server_data = server.get("data") if server.get("success") else None
+        if isinstance(server_data, dict):
+            basic_data["_resolved_puuid"] = server_data.get("puuid")
+            basic_data["_resolved_server_id"] = server_data.get("serverId")
         if base:
             game_name = str(base.get("gameName") or base.get("name") or "").strip()
             tag_line = str(base.get("tagLine") or base.get("riotIdTagline") or "").strip()

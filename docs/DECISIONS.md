@@ -219,3 +219,18 @@ Decoded the embedded V3 deployer and verified that after service stop it backs u
 ## ARAM image presentation boundary
 
 Keep the image display labels independent of the provider identifier: show data freshness and equipment availability rather than duplicating backend source names. The API JSON retains original provider/source attribution and upstream diagnostics. This does not grant third-party data reuse permission or guarantee confidentiality of the public repository. OP.GG requests appropriate attribution when using its data (https://help.op.gg/hc/en-us/articles/31091405109401-Can-I-use-OP-GG-data); operators must ensure the overall delivery channel meets applicable attribution requirements. Changing image presentation requires a renderer cache revision and tests for the visible text and freshness-dependent cache identity.
+
+
+## 2026-12-07 — BDU defaults to a compact overview and explicit on-demand views
+
+Decision (PR #132 / Issue #131): preserve the single battle command and the
+existing group delivery envelope; centralize query tails at the service.
+Default to a compact dark overview of the latest 15 records with one visible
+match, prominent last-game activity and deterministic summary. Time/help are
+text-only. Detailed requests reuse the validated model rather than fetching
+extra upstream data. Retain stable opaque list contexts and the existing DLM
+policy; do not persist raw participant dumps. Treat unknown privacy and
+identity mismatch as denial/failure, not a reason to serve a historical result.
+Use fresh authorization plus a classified transient history error for fallback.
+No new paid dependencies or databases. Live public-enum and load acceptance
+remain distinct from synthetic CI evidence.

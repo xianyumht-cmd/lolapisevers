@@ -274,3 +274,23 @@ Content-Type: application/json
 4. 验证断网、重启和快照回退；
 5. GroupGuard 再切换到新协议；
 6. 观察稳定后，才考虑删除插件端旧业务解析代码。
+
+
+## Backward-compatible BDU extension (candidate)
+
+For `feature=battle`, the existing parameters `name` / `region` remain valid.
+The new consumer may send `query_tail` (maximum 128 characters) containing an
+optional supported region, one mode and one view; `帮助` may omit the name.
+The service returns `meta.battle_query_version=1` for supported success.
+Extended consumers must reject success lacking this acknowledgement. Existing
+envelope keys, protocol version, image SHA-256 and text/forward segment
+contracts are unchanged.
+
+A list response may include `meta.battle_context` (opaque 32-character
+URL-safe token); send it as `parameters.battle_context` on a subsequent tail
+request to select a stable match. Token expiry or mismatch produces an explicit
+validation error, never an index shift. This context is not permission; each
+data result must pass the service's current public-access policy. The consumer
+keeps tokens isolated and does not include QQ identities in the API parameters.
+Time/help return text even when image is preferred, subject to declared text
+capability. Other views honor the existing delivery preference.

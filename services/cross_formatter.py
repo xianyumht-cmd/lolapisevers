@@ -1,9 +1,14 @@
+import unicodedata
+from collections import Counter
 from typing import Any, Dict, List
 
 from services.lol_static import (
     POSITION_NAMES,
+    REGION_CODE_NAMES,
     RANK_QUEUE_NAMES,
-    format_last_online,
+    SPELL_NAMES,
+    format_last_game_activity,
+    last_game_timestamp_ms,
     get_static_lol_data,
     queue_display,
     rank_display,
@@ -11,6 +16,68 @@ from services.lol_static import (
 )
 from utils.convert import safe_int
 from utils.time_utils import format_ts_ms
+
+
+class BattleIdentityError(RuntimeError):
+    status_code = 409
+    detail = "战绩身份校验失败，请确认完整玩家ID及大区"
+
+    def __init__(self) -> None:
+        super().__init__(self.detail)
+
+
+class BattleAccessError(RuntimeError):
+    status_code = 403
+    detail = "该玩家战绩不可公开查询"
+
+    def __init__(self) -> None:
+        super().__init__(self.detail)
+
+
+def _identity_text(value: Any) -> str:
+    return unicodedata.normalize("NFC", str(value or "").strip()).casefold()
+
+
+def validate_public_profile(name: str, region: str, basic: Any) -> Dict[str, Any]:
+    """Require independent resolution, matching overview and explicit public status.
+
+    Current group delivery has no trusted proof of player ownership. The
+    PRIVATE sample does not authorize delivery; missing privacy also fails closed.
+    """
+    if not isinstance(basic, dict) or name.count("#") != 1:
+        raise BattleIdentityError()
+    requested_name, requested_tag = name.split("#", 1)
+    if not requested_name.strip() or not requested_tag.strip():
+        raise BattleIdentityError()
+    if not isinstance(basic.get("gameName"), str) or not isinstance(basic.get("tagLine"), str):
+        raise BattleIdentityError()
+    if (_identity_text(requested_name) != _identity_text(basic.get("gameName"))
+            or _identity_text(requested_tag) != _identity_text(basic.get("tagLine"))):
+        raise BattleIdentityError()
+    resolved = basic.get("_resolved_puuid")
+    server = basic.get("_resolved_server_id")
+    if (not isinstance(resolved, str) or not resolved.strip()
+            or resolved != basic.get("puuid") or not isinstance(server, str) or not server.strip()):
+        raise BattleIdentityError()
+    if region and _identity_text(region) not in {
+        _identity_text(server), _identity_text(REGION_CODE_NAMES.get(server, server))
+    }:
+        raise BattleIdentityError()
+    if basic.get("privacy") != "PUBLIC":
+        raise BattleAccessError()
+    return basic
+
+
+def verified_match_player(game: Any, target_puuid: str) -> Dict[str, Any]:
+    if not isinstance(game, dict) or not target_puuid:
+        raise BattleIdentityError()
+    participants = game.get("participants")
+    if not isinstance(participants, list):
+        raise BattleIdentityError()
+    matches = [p for p in participants if isinstance(p, dict) and p.get("puuid") == target_puuid]
+    if len(matches) != 1:
+        raise BattleIdentityError()
+    return matches[0]
 
 
 def build_cross_pretty(
@@ -26,35 +93,19 @@ def build_cross_pretty(
     basic_obj = basic if isinstance(basic, dict) else {}
     rank_obj = rank if isinstance(rank, dict) else {}
     history_list = history if isinstance(history, list) else []
-    input_game_name = name.split("#", 1)[0].strip() if "#" in name else name.strip()
-    input_tag = name.split("#", 1)[1].strip() if "#" in name else ""
-    target_puuid = str(basic_obj.get("puuid") or "").strip()
-    static_data = get_static_lol_data(cache=cache, logger=logger)
-
-    def pick_player(game_item: Dict[str, Any]) -> Dict[str, Any]:
-        participants = game_item.get("participants") if isinstance(game_item.get("participants"), list) else []
-        if not participants:
-            return game_item
-        for p in participants:
-            if not isinstance(p, dict):
-                continue
-            if target_puuid and str(p.get("puuid") or "").strip() == target_puuid:
-                return p
-        for p in participants:
-            if not isinstance(p, dict):
-                continue
-            game_name = str(p.get("riotIdGameName") or p.get("summonerName") or "").strip()
-            tag = str(p.get("riotIdTagline") or "").strip()
-            if input_game_name and game_name == input_game_name:
-                if not input_tag or tag == input_tag:
-                    return p
-        return participants[0] if isinstance(participants[0], dict) else game_item
+    validate_public_profile(name, region, basic_obj)
+    target_puuid = basic_obj["puuid"]
+    if not isinstance(history, list):
+        raise BattleIdentityError()
+    for game in history_list:
+        verified_match_player(game, target_puuid)
+    # Localization is decorative: never block the critical path on CDN data.
+    cached_static = cache.get("lol_static_zh_cn") if cache is not None else None
+    static_data = cached_static if isinstance(cached_static, dict) else {"spells": SPELL_NAMES}
 
     recent_matches: List[Dict[str, Any]] = []
     for item in history_list[:10]:
-        if not isinstance(item, dict):
-            continue
-        player = pick_player(item)
+        player = verified_match_player(item, target_puuid)
         stats = player.get("stats") if isinstance(player.get("stats"), dict) else {}
         kills = safe_int(player.get("kills", stats.get("kills", 0)))
         deaths = safe_int(player.get("deaths", stats.get("deaths", 0)))
@@ -171,12 +222,14 @@ def build_cross_pretty(
     display_name = basic_obj.get("name") or basic_obj.get("displayName") or name
     return {
         "name": display_name,
-        "region": resolve_region_display(region, basic_obj, history_list),
+        "region": resolve_region_display(region or basic_obj["_resolved_server_id"], basic_obj, history_list),
         "level": safe_int(basic_obj.get("level", 0)),
         "profile_icon": safe_int(basic_obj.get("profileIconId", 0)),
         "rank": rank_text,
         "ranked_queues": ranked_queues,
-        "last_online_time": format_last_online(basic_obj),
+        "last_online_time": format_last_game_activity(last_game_timestamp_ms(basic_obj)),
+        "last_game_time_ms": last_game_timestamp_ms(basic_obj),
+        "battle_v2": build_battle_v2(basic_obj, rank_obj, history_list, static_data),
         "winrate_recent": f"{winrate}%",
         "avg_kda_recent": avg_kda,
         "recent_matches": recent_matches,
@@ -184,3 +237,189 @@ def build_cross_pretty(
         "raw_ok": basic is not None or history is not None or rank is not None,
         "history_available": isinstance(history, list),
     }
+
+
+# V2 is independent of the legacy ten-row projection and uses explicit
+# missing values. Derive statistics locally from verified match membership;
+# do not assume the undocumented upstream statistics denominators.
+_BDU_QUEUES = {2400: "hextech", 4: "solo", 420: "solo", 440: "flex",
+               65: "aram", 100: "aram", 450: "aram", 1700: "arena", 1750: "arena"}
+BDU_MODE_NAMES = {"hextech": "海克斯乱斗", "solo": "单双排", "flex": "灵活组排",
+                  "aram": "极地大乱斗", "arena": "斗魂竞技场", "other": "其他模式"}
+_BDU_METRICS = {
+    "kills": "kills", "deaths": "deaths", "assists": "assists",
+    "damage": "totalDamageDealtToChampions", "damage_taken": "totalDamageTaken",
+    "gold": "goldEarned", "cs": "totalMinionsKilled", "jungle_cs": "neutralMinionsKilled",
+    "vision": "visionScore", "physical": "physicalDamageDealtToChampions",
+    "magic": "magicDamageDealtToChampions", "true_damage": "trueDamageDealtToChampions",
+    "mitigated": "damageSelfMitigated", "objective_damage": "damageDealtToObjectives",
+    "turret_damage": "damageDealtToTurrets", "control_wards": "detectorWardsPlaced",
+    "double": "doubleKills", "triple": "tripleKills", "quadra": "quadraKills",
+    "penta": "pentaKills", "largest_multi": "largestMultiKill",
+    "placement": "subteamPlacement",
+}
+
+
+def _nonnegative(value: Any) -> int | None:
+    return value if type(value) is int and 0 <= value <= 2**53 - 1 else None
+
+
+def _bounded_label(value: Any, limit: int = 100) -> str:
+    return str(value or "").strip()[:limit]
+
+
+def _metric(row: Dict[str, Any], field: str) -> int | None:
+    stats = row.get("stats") if isinstance(row.get("stats"), dict) else {}
+    return _nonnegative(row.get(field, stats.get(field)))
+
+
+def _mean(rows: List[Dict[str, Any]], key: str) -> tuple[float | None, int]:
+    values = [row[key] for row in rows if type(row.get(key)) in (int, float)]
+    return (round(sum(values) / len(values), 2), len(values)) if values else (None, 0)
+
+
+def battle_summary(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    wins = sum(row.get("win") is True for row in rows)
+    losses = sum(row.get("win") is False for row in rows)
+    known = wins + losses
+    result = {"count": len(rows), "wins": wins, "losses": losses,
+              "unknown": len(rows) - known,
+              "winrate": round(wins / known * 100, 1) if known else None}
+    for key in ("kda", "kills", "kp", "damage", "damage_taken", "gold",
+                "damage_share", "taken_share", "gold_share", "physical", "magic", "true_damage"):
+        avg, count = _mean(rows, key)
+        result["avg_" + key] = avg
+        result[key + "_samples"] = count
+    streak = 0
+    if rows and type(rows[0].get("win")) is bool:
+        first = rows[0]["win"]
+        for row in rows:
+            if row.get("win") is not first:
+                break
+            streak += 1
+        if first is False:
+            streak = -streak
+    result["streak"] = streak
+    result["streak_bounded"] = bool(rows) and abs(streak) == len(rows)
+    return result
+
+
+def _team_share(participants: List[Dict[str, Any]], player: Dict[str, Any],
+                field: str) -> float | None:
+    values = [_metric(p, field) for p in participants]
+    own = _metric(player, field)
+    if not values or own is None or any(v is None for v in values):
+        return None
+    total = sum(values)
+    return round(100 * own / total, 2) if total > 0 else None
+
+
+def _normalize_bdu_match(item: Dict[str, Any], player: Dict[str, Any],
+                         static_data: Dict[str, Any]) -> Dict[str, Any]:
+    queue_id = _nonnegative(item.get("queueId"))
+    mode = _BDU_QUEUES.get(queue_id, "other")
+    if item.get("gameMode") == "CHERRY":
+        mode = "arena"
+    game_id = item.get("gameId")
+    platform = _bounded_label(item.get("platformId"), 32)
+    if not platform or type(game_id) not in (int, str) or not str(game_id).strip():
+        raise BattleIdentityError()
+    raw_champion = _bounded_label(player.get("championName") or player.get("championID"))
+    champion_id = _metric(player, "championID")
+    if champion_id is None:
+        champion_id = _metric(player, "championId")
+    champion = _bounded_label(static_data.get("champions", {}).get(str(champion_id))
+                              or static_data.get("champions", {}).get(raw_champion)
+                              or raw_champion)
+    row = {key: _metric(player, field) for key, field in _BDU_METRICS.items()}
+    stamp = (last_game_timestamp_ms({"lastGameDate": item.get("gameEndTimestamp")})
+             or last_game_timestamp_ms({"lastGameDate": item.get("gameCreation")}))
+    row.update(match_id=str(game_id), platform_id=platform,
+               game_time_ms=stamp, game_time=format_last_game_activity(stamp),
+               queue_id=queue_id, mode=mode, queue=BDU_MODE_NAMES.get(mode) if mode != "other"
+               else queue_display(queue_id) or "未知模式",
+               champion=champion or "未知英雄", champion_id=champion_id,
+               duration=_nonnegative(item.get("gameDuration")),
+               win=player.get("win") if type(player.get("win")) is bool and mode != "arena" else None,
+               items=[_metric(player, f"item{i}") for i in range(7)],
+               spells=[_metric(player, f"spell{i}Id") for i in (1, 2)])
+    perks = player.get("perks") if isinstance(player.get("perks"), dict) else {}
+    styles = perks.get("styles") if isinstance(perks.get("styles"), list) else []
+    row["runes"] = [
+        _nonnegative(selection.get("perk"))
+        for style in styles[:2] if isinstance(style, dict)
+        for selection in (style.get("selections") or [])[:6] if isinstance(selection, dict)
+    ]
+    k, d, a = (row[key] for key in ("kills", "deaths", "assists"))
+    row["kda"] = round((k + a) / max(d, 1), 2) if None not in (k, d, a) else None
+    position = str(player.get("individualPosition") or "").upper()
+    if position in ("", "INVALID", "NONE"):
+        position = str(player.get("lane") or "").upper()
+    row["position"] = POSITION_NAMES.get(position) if mode in {"solo", "flex"} else None
+    if mode in {"hextech", "aram", "arena"}:
+        row["vision"] = None
+    if mode == "arena":
+        row["cs"] = row["jungle_cs"] = None
+    members = [p for p in item["participants"] if isinstance(p, dict)]
+    team_id = player.get("teamId")
+    team = [p for p in members if p.get("teamId") == team_id] if team_id is not None else []
+    # For known ordinary two-team modes only. Incomplete/multi-team samples
+    # cannot produce an honest denominator or ranking.
+    ordinary_team = mode in {"solo", "flex", "hextech", "aram"} and len(team) == 5
+    row.update(kp=None, damage_share=None, taken_share=None, gold_share=None, damage_rank=None)
+    if ordinary_team:
+        team_kills = [_metric(p, "kills") for p in team]
+        if None not in team_kills and k is not None and a is not None and sum(team_kills) > 0:
+            kp = 100 * (k + a) / sum(team_kills)
+            row["kp"] = round(kp, 2) if kp <= 100 else None
+        row["damage_share"] = _team_share(team, player, "totalDamageDealtToChampions")
+        row["taken_share"] = _team_share(team, player, "totalDamageTaken")
+        row["gold_share"] = _team_share(team, player, "goldEarned")
+        damage = [_metric(p, "totalDamageDealtToChampions") for p in team]
+        if row["damage"] is not None and None not in damage:
+            row["damage_rank"] = 1 + sum(v > row["damage"] for v in damage)
+    # No other-player Riot IDs, PUUIDs, avatars or account identifiers are
+    # retained. A detailed panel can compare anonymous champion game metrics.
+    row["participants"] = [
+        {"champion": _bounded_label(static_data.get("champions", {}).get(
+             str(p.get("championID", p.get("championId")))) or p.get("championName")) or "未知英雄",
+         "target": p is player,
+         "team": _nonnegative(p.get("playerSubteamId") if mode == "arena" else p.get("teamId")),
+         "kills": _metric(p, "kills"), "deaths": _metric(p, "deaths"), "assists": _metric(p, "assists"),
+         "damage": _metric(p, "totalDamageDealtToChampions"),
+         "damage_taken": _metric(p, "totalDamageTaken"), "gold": _metric(p, "goldEarned")}
+        for p in members[:24]
+    ]
+    return row
+
+
+def build_battle_v2(basic: Dict[str, Any], ranked: Dict[str, Any],
+                    history: List[Dict[str, Any]], static_data: Dict[str, Any]) -> Dict[str, Any]:
+    rows = [_normalize_bdu_match(item, verified_match_player(item, basic["puuid"]), static_data)
+            for item in history[:15]]
+    seen = set()
+    for row in rows:
+        key = (row["platform_id"], row["match_id"])
+        if key in seen:
+            raise BattleIdentityError()
+        seen.add(key)
+    rows.sort(key=lambda row: row.get("game_time_ms") or 0, reverse=True)
+    summary = battle_summary(rows)
+    modes = {}
+    for mode in BDU_MODE_NAMES:
+        selected = [row for row in rows if row["mode"] == mode]
+        if selected:
+            modes[mode] = battle_summary(selected)
+    ranks = []
+    for q in ranked.get("queues") or []:
+        if not isinstance(q, dict) or q.get("queueType") not in ("RANKED_SOLO_5x5", "RANKED_FLEX_SR"):
+            continue
+        highest = {"tier": q.get("highestTier"), "rank": q.get("highestRank")}
+        previous = {"tier": q.get("previousSeasonEndTier"), "rank": q.get("previousSeasonEndRank")}
+        ranks.append({"queue": RANK_QUEUE_NAMES.get(q["queueType"], q["queueType"]),
+                      "current": rank_display(q) or "未定级/暂无数据",
+                      "highest": rank_display(highest) or None,
+                      "previous": rank_display(previous) or None,
+                      "wins": _nonnegative(q.get("wins")),
+                      "losses": _nonnegative(q.get("losses")) or None})
+    return {"version": 2, "rows": rows, "summary": summary, "modes": modes, "ranked": ranks}

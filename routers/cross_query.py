@@ -9,6 +9,7 @@ from renderers.cross_image import build_cross_image_response
 from renderers.cross_svg import build_cross_svg_response
 from services.service_quality import mark_result, mark_delivery
 from services.cross_query_service import query_cross
+from services.cross_formatter import BattleAccessError, BattleIdentityError
 
 router = APIRouter()
 logger = logging.getLogger("LOLDataSystem")
@@ -42,6 +43,8 @@ async def cross_query(
             mark_delivery("svg")
             return build_cross_svg_response(payload)
         return payload
+    except (BattleAccessError, BattleIdentityError) as exc:
+        return JSONResponse(status_code=exc.status_code, content={"error": exc.detail})
     except Exception as exc:
         logger.warning("battle query failed: %s", type(exc).__name__)
-        return JSONResponse(status_code=503, content={"error": str(exc)})
+        return JSONResponse(status_code=503, content={"error": "战绩查询暂不可用"})

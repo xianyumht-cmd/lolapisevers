@@ -44,6 +44,7 @@ from so1_client import (
     LEGACY_HISTORY_URL,
     So1Client,
     So1ClientError,
+    So1TransientError,
 )
 
 SO1_API_BASE = "https://r1.lolso1.com"
@@ -268,6 +269,16 @@ class So1PureClient(So1Client):
         payload = json.dumps(body, separators=(",", ":"), ensure_ascii=False)
         r = sess.post(SO1_API_BASE + path, data=payload.encode("utf-8"),
                       headers=headers, timeout=timeout, verify=True, allow_redirects=False)
+        if r.status_code in (502, 503, 504):
+            # A structured business refusal must not be reclassified as a
+            # recoverable outage merely because its HTTP status is 5xx.
+            try:
+                error_payload = r.json()
+            except ValueError:
+                error_payload = None
+            if isinstance(error_payload, dict) and ("errCode" in error_payload or "code" in error_payload):
+                raise So1ClientError("so1 upstream rejected request")
+            raise So1TransientError("so1 temporary transport failure")
         if not 200 <= r.status_code < 300:
             raise So1ClientError(f"so1 HTTP {r.status_code}")
         try:
@@ -285,7 +296,12 @@ class So1PureClient(So1Client):
         body: Dict[str, Any], sign: bool,
     ) -> Dict[str, Any]:
         with self._new_session(cookies) as session:
-            return self._post_sync(session, path, body, sign)
+            try:
+                return self._post_sync(session, path, body, sign)
+            except (requests.exceptions.SSLError, requests.exceptions.ProxyError):
+                raise So1ClientError("so1 transport verification failed") from None
+            except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
+                raise So1TransientError("so1 temporary transport failure") from None
 
     @measured("upstream")
     async def _post(self, cookies: tuple[Cookie, ...], path: str,
@@ -421,24 +437,63 @@ class So1PureClient(So1Client):
         overview, match_analysis = await asyncio.gather(
             overview_task, match_task, return_exceptions=True)
 
-        for result in (overview, match_analysis):
-            if isinstance(result, BaseException):
-                raise result
-
+        if isinstance(overview, BaseException):
+            raise overview
+        partial_history = isinstance(match_analysis, So1TransientError)
+        if isinstance(match_analysis, BaseException) and not partial_history:
+            raise match_analysis
         responses = {
             "server_info": self._unwrap_new_response(server),
             "overview": self._unwrap_new_response(overview),
-            "match_analysis": self._unwrap_new_response(match_analysis),
+            "match_analysis": {"success": False, "error": {"message": "history unavailable"}}
+                              if partial_history else self._unwrap_new_response(match_analysis),
         }
         raw = self._build_legacy_payload(responses)
 
         if not raw[LEGACY_BASIC_URL].get("success"):
             raise So1ClientError(
                 "so1 player lookup failed")
-        if not raw[LEGACY_HISTORY_URL].get("success"):
-            raise So1ClientError(
-                "so1 match history lookup failed")
+        if partial_history:
+            raw[LEGACY_HISTORY_URL]["recoverable_history_failure"] = True
+        elif not raw[LEGACY_HISTORY_URL].get("success"):
+            raise So1ClientError("so1 match history lookup failed")
         return raw
+
+    async def _query_profile_with_account(self, acc: Dict[str, str],
+                                          summoner_name: str) -> Dict[str, Any]:
+        """Fetch only the existing player resolution and overview responses."""
+        game_name, tag_line = self._split_riot_id(summoner_name)
+        if not game_name or not tag_line:
+            raise So1ClientError("so1 requires Riot ID format: name#tag")
+        cookies = await self._ensure_login(acc)
+        server = await self._post(cookies, "/league/player/server_info",
+                                  {"gameName": game_name, "tagLine": tag_line})
+        data = server.get("data") if isinstance(server, dict) else None
+        if not isinstance(data, dict) or not data.get("serverId") or not data.get("puuid"):
+            raise So1ClientError("so1 player lookup failed")
+        overview = await self._post(cookies, "/league/player/overview",
+                                    {"serverId": data["serverId"], "puuid": data["puuid"]})
+        raw = self._build_legacy_payload({
+            "server_info": self._unwrap_new_response(server),
+            "overview": self._unwrap_new_response(overview),
+        })
+        basic = raw[LEGACY_BASIC_URL]
+        if not basic.get("success"):
+            raise So1ClientError("so1 player lookup failed")
+        return basic["data"]
+
+    @measured("so1_query")
+    async def query_profile(self, summoner_name: str,
+                            region_name: Optional[str] = None) -> Dict[str, Any]:
+        async with observed_slot(self._query_semaphore):
+            acc = self._next_account()
+            try:
+                with span("so1_account", "slot-%d" % (self._accounts.index(acc) + 1)):
+                    return await self._query_profile_with_account(acc, summoner_name)
+            except So1ClientError:
+                raise
+            except Exception:
+                raise So1ClientError("so1 profile query failed") from None
 
     @measured("so1_query")
     async def query_summoner(self, summoner_name: str,

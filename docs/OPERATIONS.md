@@ -194,3 +194,20 @@ After a verified V3 update, open 6178 `/service-quality`, authenticate using the
 The first DLM-002 update must be downloaded using the currently installed updater's existing location (normally %PROGRAMDATA%\LOLDataSystem\updates). Do not manually move that active staging folder or its state/marker files. After upgrade, check /build-info, 5001/6178 health and authenticated /storage-governance. The default new download directory is <project>-data\updates beside the project; the updater page reports the exact release-specific manual package folder. A matching existing legacy ZIP/partial can be reused in place with normal SHA-256/manifest verification. A new target uses the new root. New V3 default backup/candidate locations are <project>-data\backups and <project>-data\candidates; later helpers explicitly pass the effective same-volume paths. Existing old backup/candidate folders remain protected. LOLAPI_DATA_HOME is an optional absolute administrator-controlled deployment artifact root, not a live SQLite/MySQL relocation switch. Existing LOLAPI_UPDATE_HOME retains its former full override semantics; changing it may change where state/token are read and requires an idle, authorized migration and restart. Do not change either path while an update/deployment is active. New updater staging must be outside the checkout and is restricted to SYSTEM/Administrators before use; do not use shared or untrusted storage. If permissions prevent staging, fix the service-owned directory through the administrator, do not bypass the safety check.
 
 The original ProgramData update-state.json and github-release-token.txt remain in the compatibility control root. Do not delete the old root wholesale. The existing application databases, JSON states, config, SO1 sessions and logs remain at their original locations and continue to be backed up by the existing V3 contract where applicable. The storage page displays resolved paths and logical byte counts; it may report overlapping paths and missing/unknown data. Existing historical ZIPs, rollback backups, candidates and MySQL data are not moved or deleted automatically. To reclaim old volume space, first verify no active deployment, exact restore references, measured volume use, and a tested recovery plan. MySQL migration is separate (DBMS backup/restore, service config, binlog recovery objectives, verified consistency). The initial release does not grant permission to purge or move production database files.
+
+
+## BDU coordinated rollout (candidate)
+
+- Backend: use the existing V3 exact-master ZIP plus matching metadata Release
+  channel. Do not install a PR build as a formal release.
+- Consumer: use the existing GroupGuard exact-main successful self-update
+  artifact and plugin distribution workflow where applicable. Update backend
+  first; new tail requests must not be silently interpreted by an old backend.
+- Verify ordinary query, time text, list plus third-match selection, region and
+  mode filters, text/image fallback, cache source and data timestamp. Use
+  operator-authorized public samples only. Verify explicit refusal has no
+  image, raw payload, cache or snapshot disclosure. The uploaded PRIVATE sample
+  is not a public fixture.
+- Verify real cold/warm query and end-to-end P95, image bytes, snapshot writes
+  and fallback under network failure, plus exact commit/build identity. No
+  new secrets/configuration, no bulk delete or production restart in this PR.

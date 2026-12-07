@@ -71,3 +71,42 @@ services/storage_governance.py defines canonical policy and an API-owned daemon 
 ## Deployment storage layout
 
 core/storage_paths.py is the common path registry for local runtime defaults, deployment paths and inventory. The existing project/data directory and project logs/config/state retain their physical paths for backward-compatible upgrade/rollback. The new deployment artifact root is a sibling of the checkout (<project>-data), containing updates, backups and candidates. A distinct control root preserves updater state and token across old/new releases, including Task Scheduler PID/exit marker reconciliation across both staging roots. Existing old staging/backup/candidate locations remain visible. MySQL remains a separately managed server; actual @@datadir and log_bin_basename are diagnostic metadata only. No new upstream requests or additional always-on service.
+
+
+## BDU — Battle Data Utilization (candidate, 2026-12-07)
+
+GroupGuard sends the same `feature=battle` envelope, with `name` and optional
+`query_tail` / `battle_context`; old `name/region` requests are still accepted.
+The server owns the grammar, explicit public-access gate, resolution/overview/
+participant identity checks and all statistics. The legacy direct API retains
+its ten-row projection; group delivery uses the versioned 15-row model.
+Non-target participant account identifiers are excluded from detailed output;
+the direct raw envelope is intentionally narrowed to known anonymous peer
+metrics. Other players' private data is not exposed.
+
+`server_info` resolves server/PUUID, followed by the existing overview and match
+analysis requests. The pure activity-only path skips match analysis. Group
+views share at-most-60-second data and at-most-30-second activity caches,
+bounded per-app singleflight (64 in-flight keys), at most 128 entries per data
+cache and per-name revocation across region aliases. Explicit refusal does not
+cause account rotation or snapshot fallback. An overview that confirms current
+public access may combine fresh profile data with a recent identity-bound
+snapshot only after a typed recoverable history transport failure. Unknown or
+old unbound snapshots cannot authorize a result. On other history failures,
+normal refusal/failure semantics apply. Snapshot persistence is optional,
+bounded to 8 in-flight writers, pretty-only, and retains all existing DLM
+admission/retention limits. Historical reads check both the DB row age and
+actual observed timestamp; older observations cannot overwrite newer ones.
+
+An opaque random context token identifies the exact platform/gameId sequence
+of a delivered list for five minutes (max 256 server contexts); match selection
+must not use a newly shifted index. The consumer scopes token forwarding by
+backend, group, requester and target, without sending QQ identities to this
+service. This token is not an authorization grant.
+
+Overview and list renderers use bounded local-only resource lookup and optional
+nonblocking refresh, with size budgets; ranked/champions/performance/modes and
+match details use the shared image/text projection. Last activity is the
+observed lastGameDate in Beijing time, not presence. Arena placement is not
+converted to an ordinary win/loss. Statistics are derived from validated
+matches; unverified upstream aggregate denominators are not assumed.
