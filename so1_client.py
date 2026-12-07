@@ -497,6 +497,12 @@ class So1Client:
             queues = []
 
         basic_data = dict(base)
+        # Keep independent server-resolution evidence for the service gate.
+        server = responses.get("server_info") or {}
+        server_data = server.get("data") if server.get("success") else None
+        if isinstance(server_data, dict):
+            basic_data["_resolved_puuid"] = server_data.get("puuid")
+            basic_data["_resolved_server_id"] = server_data.get("serverId")
         if base:
             game_name = str(base.get("gameName") or base.get("name") or "").strip()
             tag_line = str(base.get("tagLine") or base.get("riotIdTagline") or "").strip()

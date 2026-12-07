@@ -1,12 +1,15 @@
 import logging
+import time
+from copy import deepcopy
 from typing import Any, Dict, List, Optional
 
 from core.context import AppContext
 from services.service_quality import measured, span
-from services.cross_formatter import build_cross_pretty
-from services.cross_snapshot_service import get_cross_snapshot, upsert_cross_snapshot
+from services.cross_formatter import (
+    BattleAccessError, BattleIdentityError, build_cross_pretty, validate_public_profile,
+)
+from services.cross_snapshot_service import upsert_cross_snapshot
 from so1_client import So1ClientError
-from services.storage_governance import snapshot_is_current
 
 logger = logging.getLogger("LOLDataSystem")
 
@@ -40,121 +43,76 @@ def consume_cross_raw(raw_payload: Dict[str, Any]) -> Dict[str, Any]:
     return {"basic": basic, "rank": rank, "history": history, "errors": errors}
 
 
+def _validate_request_name(name: str) -> None:
+    if name.count("#") != 1 or not all(part.strip() for part in name.split("#", 1)):
+        raise BattleIdentityError()
+
+
 @measured("query_data")
 async def query_cross(ctx: AppContext, *, name: str, region: Optional[str], output_format: str) -> Dict[str, Any]:
-    region_str = region.strip() if region else None
+    _validate_request_name(name)
+    region_str = region.strip() if region else ""
     region_key = region_str or "AUTO"
-    cache_key = f"cross:{name}:{region_key}:{output_format}"
-    cache_hit, cache_ttl = ctx.cross_cache.get_with_remaining_ttl(cache_key)
-    if isinstance(cache_hit, dict) and (
-        not cache_hit.get("is_stale") or snapshot_is_current(cache_hit.get("snapshot_updated_at"))
-    ):
-        result = dict(cache_hit)
-        result["cache_origin"] = str(result.get("cache_origin") or result.get("source") or "")
-        result["source"] = "cache"
-        result["cache_expires_in"] = cache_ttl
-        return result
-
-    db_instance = ctx.ensure_db()
-    upstream_error = ""
+    cache_key = f"cross:verified-v2:{name}:{region_key}"
+    if output_format != "raw":
+        cached, ttl = ctx.cross_cache.get_with_remaining_ttl(cache_key)
+        if isinstance(cached, dict):
+            age_ms = int(time.time() * 1000) - int(cached.get("data_updated_at_ms") or 0)
+            if cached.get("identity_verified") is True and 0 <= age_ms < 60_000:
+                return {**cached, "source": "cache", "cache_origin": "live",
+                        "cache_expires_in": min(ttl, max(0, (60_000 - age_ms) // 1000))}
     try:
-        raw = await ctx.so1_client.query_summoner(name, region_name=region_str)
+        raw = await ctx.so1_client.query_summoner(name, region_name=region_str or None)
         parsed = consume_cross_raw(raw)
-        basic = parsed["basic"]
-        rank = parsed["rank"]
-        history = parsed["history"]
-        errors: List[Dict[str, Any]] = parsed["errors"]
-
-        if basic is None and "#" in name:
-            base_name = name.split("#", 1)[0].strip()
-            if base_name:
-                fallback_raw = await ctx.so1_client.query_summoner(base_name, region_name=region_str)
-                parsed_fallback = consume_cross_raw(fallback_raw)
-                basic = basic or parsed_fallback["basic"]
-                rank = rank or parsed_fallback["rank"]
-                history = history or parsed_fallback["history"]
-                errors.extend(parsed_fallback["errors"])
-                raw.update(fallback_raw)
-
+        basic = validate_public_profile(name, region_str, parsed["basic"])
+        rank, history = parsed["rank"], parsed["history"]
         with span("parse"):
-            pretty_payload = build_cross_pretty(
-                name=name,
-                region=region_str or "",
-                basic=basic,
-                rank=rank,
-                history=history,
-                errors=errors,
-                cache=ctx.cross_cache,
-                logger=ctx.logger,
+            pretty = build_cross_pretty(
+                name=name, region=region_str, basic=basic, rank=rank, history=history,
+                errors=[], cache=ctx.cross_cache, logger=ctx.logger,
             )
-        pretty_payload["source"] = "live"
-        pretty_payload["is_stale"] = False
-        pretty_payload["snapshot_updated_at"] = ""
-        pretty_payload["cache_expires_in"] = ctx.config.cache_seconds
-        raw_payload = {
-            "name": name,
-            "region": region_str or "",
-            "basic": basic,
-            "ranked": rank,
-            "history": history,
-            "raw_endpoint_count": len(raw),
-            "errors": errors,
-            "source": "live",
-            "is_stale": False,
-            "snapshot_updated_at": "",
-            "cache_expires_in": ctx.config.cache_seconds,
-        }
-        response_payload = raw_payload if output_format == "raw" else pretty_payload
-        ctx.cross_cache.set(cache_key, response_payload)
-        if db_instance is not None:
-            display_name = str((basic or {}).get("name") or (basic or {}).get("displayName") or name)
-            await upsert_cross_snapshot(
-                db_instance,
-                query_name=name,
-                region=region_key,
-                display_name=display_name,
-                payload_pretty=pretty_payload,
-                payload_raw=raw_payload,
-            )
-        return response_payload
-    except So1ClientError as exc:
-        upstream_error = str(exc)
-        logger.warning("battle upstream rejected: %s", type(exc).__name__)
-    except Exception as exc:
-        upstream_error = str(exc)
-        logger.warning("battle query failed: %s", type(exc).__name__)
-
-    snapshot = await get_cross_snapshot(db_instance, query_name=name, region=region_key) if db_instance is not None else None
-    if snapshot and bool(snapshot.get("is_success")):
-        pretty_payload = snapshot.get("payload_pretty") if isinstance(snapshot.get("payload_pretty"), dict) else {}
-        raw_payload = snapshot.get("payload_raw") if isinstance(snapshot.get("payload_raw"), dict) else None
-        updated_at = snapshot.get("updated_at")
-        updated_text = updated_at.strftime("%Y-%m-%d %H:%M:%S") if hasattr(updated_at, "strftime") else ""
-        if not isinstance(pretty_payload, dict):
-            pretty_payload = {}
-        pretty_payload["source"] = "snapshot"
-        pretty_payload["is_stale"] = True
-        pretty_payload["snapshot_updated_at"] = updated_text
-        pretty_payload["fallback_reason"] = upstream_error
-        pretty_payload["cache_expires_in"] = ctx.config.cache_seconds
-        if not isinstance(raw_payload, dict):
-            raw_payload = {
-                "name": snapshot.get("query_name") or name,
-                "region": snapshot.get("region") or (region_str or ""),
-                "source": "snapshot",
-                "is_stale": True,
-                "snapshot_updated_at": updated_text,
-                "fallback_reason": upstream_error,
-                "cache_expires_in": ctx.config.cache_seconds,
+        pretty.update(source="live", is_stale=False, snapshot_updated_at="",
+                      data_updated_at_ms=int(time.time() * 1000), identity_verified=True,
+                      cache_expires_in=min(ctx.config.cache_seconds, 60))
+        if output_format == "raw":
+            # Keep the response envelope, but expose only known game metrics
+            # for other participants. Do not return their account identifiers.
+            public_history = deepcopy(history)
+            safe_fields = {"championID", "championId", "championName", "teamId",
+                           "kills", "deaths", "assists", "win", "goldEarned",
+                           "totalDamageDealtToChampions", "totalDamageTaken"}
+            for game in public_history:
+                game["participants"] = [
+                    p if p.get("puuid") == basic["puuid"] else {
+                        k: v for k, v in p.items() if k in safe_fields
+                    } for p in game["participants"] if isinstance(p, dict)
+                ]
+            response = {
+                "name": name, "region": region_str, "basic": {
+                    k: v for k, v in basic.items() if not k.startswith("_resolved_")
+                }, "ranked": rank, "history": public_history,
+                "raw_endpoint_count": len(raw), "errors": [],
+                "source": "live", "is_stale": False, "snapshot_updated_at": "",
+                "cache_expires_in": 0,
             }
         else:
-            raw_payload["source"] = "snapshot"
-            raw_payload["is_stale"] = True
-            raw_payload["snapshot_updated_at"] = updated_text
-            raw_payload["fallback_reason"] = upstream_error
-            raw_payload["cache_expires_in"] = ctx.config.cache_seconds
-        response_payload = raw_payload if output_format == "raw" else pretty_payload
-        ctx.cross_cache.set(cache_key, response_payload)
-        return response_payload
-
-    raise RuntimeError(f"跨区查询失败: {upstream_error or '未知错误'}")
+            response = pretty
+        ctx.cross_cache.set(cache_key, pretty)
+        db_instance = ctx.ensure_db()
+        if db_instance is not None:
+            await upsert_cross_snapshot(
+                db_instance, query_name=name, region=region_key, display_name=name,
+                payload_pretty=pretty, payload_raw=None,
+            )
+        return response
+    except (BattleAccessError, BattleIdentityError):
+        # Invalidate the shared entry if an explicit fresh request detects
+        # denial or wrong identity (e.g. a concurrent raw request).
+        ctx.cross_cache.set(cache_key, None)
+        raise
+    except So1ClientError:
+        ctx.cross_cache.set(cache_key, None)
+        logger.warning("battle upstream rejected")
+        # The legacy provider error cannot distinguish refusal from failure.
+        # Do not revive historical data without a fresh authorization proof.
+        raise RuntimeError("战绩查询暂不可用") from None

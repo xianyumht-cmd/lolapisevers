@@ -1,7 +1,9 @@
+import unicodedata
 from typing import Any, Dict, List
 
 from services.lol_static import (
     POSITION_NAMES,
+    REGION_CODE_NAMES,
     RANK_QUEUE_NAMES,
     format_last_online,
     get_static_lol_data,
@@ -11,6 +13,66 @@ from services.lol_static import (
 )
 from utils.convert import safe_int
 from utils.time_utils import format_ts_ms
+
+
+class BattleIdentityError(RuntimeError):
+    status_code = 409
+    detail = "战绩身份校验失败，请确认完整玩家ID及大区"
+
+    def __init__(self) -> None:
+        super().__init__(self.detail)
+
+
+class BattleAccessError(RuntimeError):
+    status_code = 403
+    detail = "该玩家战绩不可公开查询"
+
+    def __init__(self) -> None:
+        super().__init__(self.detail)
+
+
+def _identity_text(value: Any) -> str:
+    return unicodedata.normalize("NFC", str(value or "").strip()).casefold()
+
+
+def validate_public_profile(name: str, region: str, basic: Any) -> Dict[str, Any]:
+    """Require independent resolution, matching overview and explicit public status.
+
+    Current group delivery has no trusted proof of player ownership. The
+    PRIVATE sample does not authorize delivery; missing privacy also fails closed.
+    """
+    if not isinstance(basic, dict) or name.count("#") != 1:
+        raise BattleIdentityError()
+    requested_name, requested_tag = name.split("#", 1)
+    if not requested_name.strip() or not requested_tag.strip():
+        raise BattleIdentityError()
+    if (_identity_text(requested_name) != _identity_text(basic.get("gameName"))
+            or _identity_text(requested_tag) != _identity_text(basic.get("tagLine"))):
+        raise BattleIdentityError()
+    resolved = basic.get("_resolved_puuid")
+    server = basic.get("_resolved_server_id")
+    if (not isinstance(resolved, str) or not resolved.strip()
+            or resolved != basic.get("puuid") or not isinstance(server, str) or not server.strip()):
+        raise BattleIdentityError()
+    if region and _identity_text(region) not in {
+        _identity_text(server), _identity_text(REGION_CODE_NAMES.get(server, server))
+    }:
+        raise BattleIdentityError()
+    if basic.get("privacy") != "PUBLIC":
+        raise BattleAccessError()
+    return basic
+
+
+def verified_match_player(game: Any, target_puuid: str) -> Dict[str, Any]:
+    if not isinstance(game, dict) or not target_puuid:
+        raise BattleIdentityError()
+    participants = game.get("participants")
+    if not isinstance(participants, list):
+        raise BattleIdentityError()
+    matches = [p for p in participants if isinstance(p, dict) and p.get("puuid") == target_puuid]
+    if len(matches) != 1:
+        raise BattleIdentityError()
+    return matches[0]
 
 
 def build_cross_pretty(
@@ -26,35 +88,17 @@ def build_cross_pretty(
     basic_obj = basic if isinstance(basic, dict) else {}
     rank_obj = rank if isinstance(rank, dict) else {}
     history_list = history if isinstance(history, list) else []
-    input_game_name = name.split("#", 1)[0].strip() if "#" in name else name.strip()
-    input_tag = name.split("#", 1)[1].strip() if "#" in name else ""
-    target_puuid = str(basic_obj.get("puuid") or "").strip()
+    validate_public_profile(name, region, basic_obj)
+    target_puuid = basic_obj["puuid"]
+    if not isinstance(history, list):
+        raise BattleIdentityError()
+    for game in history_list:
+        verified_match_player(game, target_puuid)
     static_data = get_static_lol_data(cache=cache, logger=logger)
-
-    def pick_player(game_item: Dict[str, Any]) -> Dict[str, Any]:
-        participants = game_item.get("participants") if isinstance(game_item.get("participants"), list) else []
-        if not participants:
-            return game_item
-        for p in participants:
-            if not isinstance(p, dict):
-                continue
-            if target_puuid and str(p.get("puuid") or "").strip() == target_puuid:
-                return p
-        for p in participants:
-            if not isinstance(p, dict):
-                continue
-            game_name = str(p.get("riotIdGameName") or p.get("summonerName") or "").strip()
-            tag = str(p.get("riotIdTagline") or "").strip()
-            if input_game_name and game_name == input_game_name:
-                if not input_tag or tag == input_tag:
-                    return p
-        return participants[0] if isinstance(participants[0], dict) else game_item
 
     recent_matches: List[Dict[str, Any]] = []
     for item in history_list[:10]:
-        if not isinstance(item, dict):
-            continue
-        player = pick_player(item)
+        player = verified_match_player(item, target_puuid)
         stats = player.get("stats") if isinstance(player.get("stats"), dict) else {}
         kills = safe_int(player.get("kills", stats.get("kills", 0)))
         deaths = safe_int(player.get("deaths", stats.get("deaths", 0)))
@@ -171,7 +215,7 @@ def build_cross_pretty(
     display_name = basic_obj.get("name") or basic_obj.get("displayName") or name
     return {
         "name": display_name,
-        "region": resolve_region_display(region, basic_obj, history_list),
+        "region": resolve_region_display(region or basic_obj["_resolved_server_id"], basic_obj, history_list),
         "level": safe_int(basic_obj.get("level", 0)),
         "profile_icon": safe_int(basic_obj.get("profileIconId", 0)),
         "rank": rank_text,
