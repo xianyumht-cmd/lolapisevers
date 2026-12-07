@@ -9,6 +9,7 @@ from services.cross_formatter import (
     BattleAccessError, BattleIdentityError, build_cross_pretty, validate_public_profile,
 )
 from services.cross_snapshot_service import upsert_cross_snapshot
+from services.lol_static import format_last_game_activity, last_game_timestamp_ms, resolve_region_display
 from so1_client import So1ClientError
 
 logger = logging.getLogger("LOLDataSystem")
@@ -46,6 +47,37 @@ def consume_cross_raw(raw_payload: Dict[str, Any]) -> Dict[str, Any]:
 def _validate_request_name(name: str) -> None:
     if name.count("#") != 1 or not all(part.strip() for part in name.split("#", 1)):
         raise BattleIdentityError()
+
+
+@measured("query_data")
+async def query_cross_time(ctx: AppContext, *, name: str, region: Optional[str]) -> Dict[str, Any]:
+    """Only return an activity timestamp from a currently verified public profile."""
+    _validate_request_name(name)
+    region_str = region.strip() if region else ""
+    profile_query = getattr(ctx.so1_client, "query_profile", None)
+    try:
+        if callable(profile_query):
+            basic = await profile_query(name, region_name=region_str or None)
+        else:
+            raw = await ctx.so1_client.query_summoner(name, region_name=region_str or None)
+            basic = consume_cross_raw(raw)["basic"]
+        basic = validate_public_profile(name, region_str, basic)
+    except (BattleAccessError, BattleIdentityError, So1ClientError):
+        ctx.cross_cache.set(f"cross:verified-v2:{name}:{region_str or 'AUTO'}", None)
+        raise
+    stamp = last_game_timestamp_ms(basic)
+    return {
+        "name": name,
+        "region": resolve_region_display(region_str or basic["_resolved_server_id"], basic, []),
+        "last_online_time": format_last_game_activity(stamp),
+        "last_game_time_ms": stamp,
+        "data_updated_at_ms": int(time.time() * 1000),
+        "source": "live",
+        "is_stale": False,
+        "history_available": False,
+        "raw_ok": True,
+        "cache_expires_in": 0,
+    }
 
 
 @measured("query_data")

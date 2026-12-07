@@ -148,7 +148,7 @@ class GroupGuardBattleDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_bdu_unfinished_and_unknown_suffix_never_fall_through(self):
         with patch("routers.groupguard_delivery.query_cross", new=AsyncMock()) as query:
-            for tail in ("海克斯 表现", "时间", "不存在的后缀"):
+            for tail in ("海克斯 表现", "不存在的后缀"):
                 response = await groupguard_query(request_with_ctx(), {
                     "feature": "battle",
                     "parameters": {"name": "测试玩家#12345", "query_tail": tail},
@@ -156,6 +156,25 @@ class GroupGuardBattleDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertFalse(decode(response)["ok"])
         query.assert_not_awaited()
+
+    async def test_bdu_time_is_text_only(self):
+        with patch("routers.groupguard_delivery.query_cross_time", new=AsyncMock(
+            return_value={**BATTLE_PAYLOAD, "last_game_time_ms": 1790000000000}
+        )) as query, patch("routers.groupguard_delivery._render_feature_image",
+                           new=AsyncMock()) as render:
+            response = await groupguard_query(request_with_ctx(), {
+                "feature": "battle",
+                "parameters": {"name": "测试玩家#12345", "query_tail": "时间"},
+                "preferred": "image", "capabilities": {"text": True, "image": True},
+            })
+        query.assert_awaited_once_with(unittest.mock.ANY, name="测试玩家#12345", region=None)
+        render.assert_not_awaited()
+        body = decode(response)
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["meta"]["battle_query_version"], 1)
+        segment = body["delivery"]["segments"][0]
+        self.assertEqual(segment["type"], "text")
+        self.assertIn("最后对局", segment["text"])
 
     def test_bdu_tail_parser(self):
         for tail, expected in [

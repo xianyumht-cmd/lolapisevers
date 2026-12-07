@@ -4,7 +4,8 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from cache import TTLCache
 from services.cross_formatter import BattleAccessError, BattleIdentityError, validate_public_profile, verified_match_player
-from services.cross_query_service import query_cross
+from services.cross_query_service import query_cross, query_cross_time
+from services.lol_static import format_last_game_activity, last_game_timestamp_ms
 from so1_client import LEGACY_BASIC_URL, LEGACY_RANKED_URL, LEGACY_HISTORY_URL, So1ClientError
 
 
@@ -73,6 +74,24 @@ class BattleIdentityTests(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(cached["cache_expires_in"], 60)
         ctx.so1_client.query_summoner.assert_awaited_once()
         self.assertIsNone(save.await_args.kwargs["payload_raw"])
+
+    def test_last_game_not_revision(self):
+        self.assertIsNone(last_game_timestamp_ms({"revisionDate": 1780000000000}))
+        self.assertIsNone(last_game_timestamp_ms({"lastGameDate": 1780000000}))
+        self.assertIsNone(last_game_timestamp_ms({"lastGameDate": True}))
+        self.assertEqual(format_last_game_activity(1780000000000), "2026-05-29 04:26:40")
+
+    async def test_time_does_not_format_history_or_write_snapshot(self):
+        ctx = context(upstream())
+        ctx.so1_client.query_profile = AsyncMock(return_value=profile(lastGameDate=1780000000000))
+        data = await query_cross_time(ctx, name="Fixture#12345", region=None)
+        self.assertEqual(data["last_game_time_ms"], 1780000000000)
+        ctx.so1_client.query_profile.assert_awaited_once()
+        ctx.so1_client.query_summoner.assert_not_awaited()
+        ctx.ensure_db.assert_not_called()
+        ctx.so1_client.query_profile.return_value = profile(privacy="PRIVATE")
+        with self.assertRaises(BattleAccessError):
+            await query_cross_time(ctx, name="Fixture#12345", region=None)
 
     async def test_ambiguous_refusal_cannot_revive_old_snapshot(self):
         ctx = context(upstream())

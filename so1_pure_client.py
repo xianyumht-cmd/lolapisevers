@@ -440,6 +440,42 @@ class So1PureClient(So1Client):
                 "so1 match history lookup failed")
         return raw
 
+    async def _query_profile_with_account(self, acc: Dict[str, str],
+                                          summoner_name: str) -> Dict[str, Any]:
+        """Fetch only the existing player resolution and overview responses."""
+        game_name, tag_line = self._split_riot_id(summoner_name)
+        if not game_name or not tag_line:
+            raise So1ClientError("so1 requires Riot ID format: name#tag")
+        cookies = await self._ensure_login(acc)
+        server = await self._post(cookies, "/league/player/server_info",
+                                  {"gameName": game_name, "tagLine": tag_line})
+        data = server.get("data") if isinstance(server, dict) else None
+        if not isinstance(data, dict) or not data.get("serverId") or not data.get("puuid"):
+            raise So1ClientError("so1 player lookup failed")
+        overview = await self._post(cookies, "/league/player/overview",
+                                    {"serverId": data["serverId"], "puuid": data["puuid"]})
+        raw = self._build_legacy_payload({
+            "server_info": self._unwrap_new_response(server),
+            "overview": self._unwrap_new_response(overview),
+        })
+        basic = raw[LEGACY_BASIC_URL]
+        if not basic.get("success"):
+            raise So1ClientError("so1 player lookup failed")
+        return basic["data"]
+
+    @measured("so1_query")
+    async def query_profile(self, summoner_name: str,
+                            region_name: Optional[str] = None) -> Dict[str, Any]:
+        async with observed_slot(self._query_semaphore):
+            acc = self._next_account()
+            try:
+                with span("so1_account", "slot-%d" % (self._accounts.index(acc) + 1)):
+                    return await self._query_profile_with_account(acc, summoner_name)
+            except So1ClientError:
+                raise
+            except Exception:
+                raise So1ClientError("so1 profile query failed") from None
+
     @measured("so1_query")
     async def query_summoner(self, summoner_name: str,
                              region_name: Optional[str] = None) -> Dict[str, Any]:

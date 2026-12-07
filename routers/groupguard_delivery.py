@@ -17,7 +17,7 @@ from services.api_parser_center import LolBanQueryError
 from services.aram_augments_service import query_aram_augments
 from services.battle_delivery import (
     BATTLE_QUERY_VERSION, battle_help_text, battle_meta,
-    format_battle_text, parse_battle_query_tail,
+    format_battle_text, format_battle_time_text, parse_battle_query_tail,
 )
 from services.contact_risk_report_delivery import (
     contact_risk_report_meta,
@@ -29,7 +29,8 @@ from services.contact_risk_service import (
     format_contact_risk_text,
     query_contact_risk,
 )
-from services.cross_query_service import query_cross
+from services.cross_query_service import query_cross, query_cross_time
+from services.cross_formatter import BattleAccessError, BattleIdentityError
 from services.dynamic_query_service import dynamic_meta, format_dynamic_text, query_dynamic
 from services.groupguard_protocol import canonical_feature, canonical_report_feature
 from services.lolban_runtime import get_lolban_service
@@ -315,7 +316,12 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
                         client_request_id=client_request_id,
                         server_request_id=server_request_id,
                     )
-                if intent is not None and (intent.view != "overview" or intent.mode):
+                if intent is not None and intent.view == "time":
+                    payload = await query_cross_time(ctx, name=name, region=region)
+                    payload = {**payload, "battle_query_version": BATTLE_QUERY_VERSION}
+                    text = format_battle_time_text(payload)
+                    preferred = "text"
+                elif intent is not None and (intent.view != "overview" or intent.mode):
                     # Draft foundation: never turn a recognized but unfinished
                     # suffix into an unrelated ordinary query.
                     return _json_error(
@@ -323,12 +329,13 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
                         message="该战绩查询内容尚未启用",
                         client_request_id=client_request_id, server_request_id=server_request_id,
                     )
-                payload = await query_cross(
-                    ctx, name=name, region=region, output_format="pretty",
-                )
-                if has_tail:
-                    payload = {**payload, "battle_query_version": BATTLE_QUERY_VERSION}
-                text = format_battle_text(payload)
+                else:
+                    payload = await query_cross(
+                        ctx, name=name, region=region, output_format="pretty",
+                    )
+                    if has_tail:
+                        payload = {**payload, "battle_query_version": BATTLE_QUERY_VERSION}
+                    text = format_battle_text(payload)
         else:
             hero = str(parameters.get("hero") or "").strip()
             if not hero:
@@ -409,6 +416,12 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
                 client_request_id=client_request_id,
                 server_request_id=server_request_id,
             )
+        )
+    except (BattleAccessError, BattleIdentityError) as exc:
+        return _json_error(
+            feature=feature, status_code=exc.status_code, message=exc.detail,
+            client_request_id=client_request_id, server_request_id=server_request_id,
+            business_code="permission_denied" if isinstance(exc, BattleAccessError) else "identity_mismatch",
         )
     except LolBanQueryError as exc:
         mark_query_failure(exc)

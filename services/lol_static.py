@@ -1,7 +1,7 @@
 import json
 import logging
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 import requests
@@ -191,6 +191,31 @@ def rank_display(queue: Dict[str, Any]) -> str:
     if lp is not None:
         rank_text = f"{rank_text} {lp}LP".strip()
     return f"{queue_name} {rank_text}".strip()
+
+
+def last_game_timestamp_ms(basic_obj: Dict[str, Any]) -> Optional[int]:
+    """Validate the observed millisecond lastGameDate, never account revision."""
+    value = basic_obj.get("lastGameDate")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        stamp = int(value)
+        if stamp < 946684800000 or stamp > int(datetime.now(timezone.utc).timestamp() * 1000) + 60_000:
+            return None
+        return stamp
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def format_last_game_activity(stamp: Optional[int]) -> str:
+    if stamp is None:
+        return ""
+    try:
+        return datetime.fromtimestamp(stamp / 1000, timezone(timedelta(hours=8))).strftime(
+            "%Y-%m-%d %H:%M:%S"
+        )
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ""
 
 
 def format_last_online(basic_obj: Dict[str, Any]) -> str:

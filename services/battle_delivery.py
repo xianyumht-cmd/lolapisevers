@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping
 
@@ -115,6 +116,26 @@ def _number(value: Any, fallback: str = "-") -> str:
     return rendered or fallback
 
 
+def format_battle_time_text(payload: Mapping[str, Any]) -> str:
+    stamp = payload.get("last_game_time_ms")
+    absolute = _text(payload.get("last_online_time"), "暂无有效记录")
+    lines = [_text(payload.get("name"), "未知召唤师")]
+    if isinstance(stamp, int) and not isinstance(stamp, bool) and stamp > 0:
+        elapsed = max(0, (int(time.time() * 1000) - stamp) // 1000)
+        if elapsed < 60:
+            relative = "不到1分钟前"
+        elif elapsed < 3600:
+            relative = f"{elapsed // 60}分钟前"
+        elif elapsed < 86400:
+            relative = f"{elapsed // 3600}小时前"
+        else:
+            relative = f"{elapsed // 86400}天前"
+        lines.extend([f"最后对局：{relative}", f"{absolute}（北京时间）"])
+    else:
+        lines.append("最后对局：暂无有效记录")
+    return "\n".join(lines)
+
+
 def format_battle_text(payload: Mapping[str, Any]) -> str:
     rows = payload.get("recent_matches") if isinstance(payload.get("recent_matches"), list) else []
     rows = [row for row in rows[:10] if isinstance(row, Mapping)]
@@ -125,7 +146,7 @@ def format_battle_text(payload: Mapping[str, Any]) -> str:
         f"段位：{_text(payload.get('rank'), '未定级')}",
         f"近期胜率：{_text(payload.get('winrate_recent'), '未知')}",
         f"近期平均 KDA：{_number(payload.get('avg_kda_recent'))}",
-        f"最后在线：{_text(payload.get('last_online_time'), '未知')}",
+        f"最后对局活动：{_text(payload.get('last_online_time'), '未知')}",
         "",
     ]
     if not rows:
