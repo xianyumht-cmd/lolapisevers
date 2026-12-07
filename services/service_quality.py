@@ -253,7 +253,11 @@ def mark_result(feature, payload):
             pass
     outcome = "unknown"
     if feature == "battle":
-        if payload.get("raw_ok") is False:
+        if payload.get("view") == "help" and payload.get("source") == "local":
+            outcome = "success"
+        elif payload.get("view") == "time" and payload.get("raw_ok") is True:
+            outcome = "success" if payload.get("last_game_time_ms") is not None else "empty"
+        elif payload.get("raw_ok") is False:
             outcome = "failed"
         elif payload.get("raw_ok") is True and isinstance(payload.get("recent_matches"), list):
             if payload.get("recent_matches"):

@@ -49,6 +49,8 @@ def validate_public_profile(name: str, region: str, basic: Any) -> Dict[str, Any
     requested_name, requested_tag = name.split("#", 1)
     if not requested_name.strip() or not requested_tag.strip():
         raise BattleIdentityError()
+    if not isinstance(basic.get("gameName"), str) or not isinstance(basic.get("tagLine"), str):
+        raise BattleIdentityError()
     if (_identity_text(requested_name) != _identity_text(basic.get("gameName"))
             or _identity_text(requested_tag) != _identity_text(basic.get("tagLine"))):
         raise BattleIdentityError()
@@ -330,7 +332,8 @@ def _normalize_bdu_match(item: Dict[str, Any], player: Dict[str, Any],
                               or static_data.get("champions", {}).get(raw_champion)
                               or raw_champion)
     row = {key: _metric(player, field) for key, field in _BDU_METRICS.items()}
-    stamp = _nonnegative(item.get("gameEndTimestamp")) or _nonnegative(item.get("gameCreation"))
+    stamp = (last_game_timestamp_ms({"lastGameDate": item.get("gameEndTimestamp")})
+             or last_game_timestamp_ms({"lastGameDate": item.get("gameCreation")}))
     row.update(match_id=str(game_id), platform_id=platform,
                game_time_ms=stamp, game_time=format_last_game_activity(stamp),
                queue_id=queue_id, mode=mode, queue=BDU_MODE_NAMES.get(mode) if mode != "other"

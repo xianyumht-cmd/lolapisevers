@@ -439,7 +439,9 @@ def _bdu_overview(ctx: AppContext, payload: Dict[str, Any]) -> bytes:
     summary = payload.get("view_summary") or {}
     count = len(rows)
     mode = BDU_MODE_NAMES.get(payload.get("view_mode"), "全部模式")
-    text(22, 315, f"近期{count}场 · {mode} · {summary.get('wins', 0)}胜{summary.get('losses', 0)}负", 20, max_width=660)
+    heading = ("近期详细战绩暂不可用" if payload.get("history_available") is False else
+               f"近期{count}场 · {mode} · {summary.get('wins', 0)}胜{summary.get('losses', 0)}负")
+    text(22, 315, heading, 20, max_width=760)
     unknown = summary.get("unknown", 0)
     if unknown:
         text(22, 343, f"{unknown}场胜负不适用或未知；胜率按已知胜负计算", 14, _BDU_MUTED)
@@ -486,7 +488,7 @@ def _bdu_overview(ctx: AppContext, payload: Dict[str, Any]) -> bytes:
         color = _BDU_GREEN if row.get("win") is True else _BDU_RED if row.get("win") is False else _BDU_TEXT
         text(343, 642, f"{_bdu_result(row)} · {_bdu_kda(row)}", 27, color, 440)
     else:
-        text(36, 647, "暂无可用近期对局", 20, _BDU_MUTED)
+        text(36, 647, "近期详细战绩暂不可用" if payload.get("history_available") is False else "暂无可用近期对局", 20, _BDU_MUTED)
     text(22, 701, payload.get("view_summary_text") or "", 18, _BDU_ACCENT, 775)
     if payload.get("is_stale"):
         text(22, 727, "历史记录采集：" + str(payload.get("snapshot_updated_at") or "未知"), 14, _BDU_MUTED, 775)
@@ -530,7 +532,10 @@ def _bdu_list(ctx: AppContext, payload: Dict[str, Any]) -> bytes:
             draw.rounded_rectangle((x, y + 9, x + 27, y + 36), radius=4, fill=(43, 55, 74))
             if item and not _bdu_local_icon(ctx, image, _item_icon_url(item), x, y + 9, 27):
                 text(x + 1, y + 14, str(item), tiny, _BDU_MUTED, 26)
-        text(510, y + 47, "技能：" + "/".join(str(v) for v in row.get("spells", []) if v), small, _BDU_MUTED, 220)
+        skills = "/".join(str(v) for v in row.get("spells", []) if v) or "-"
+        runes = "/".join(str(v) for v in (row.get("runes") or [])[:2] if v) or "-"
+        text(510, y + 43, "技能 " + skills, small, _BDU_MUTED, 220)
+        text(510, y + 62, "符文 " + runes, tiny, _BDU_MUTED, 220)
         text(744, y + 12, row.get("game_time") or "时间未知", small, _BDU_MUTED, 190)
         text(744, y + 41, format_duration(row.get("duration")), small, _BDU_TEXT, 190)
     if not rows:
@@ -559,6 +564,17 @@ def build_bdu_image_response(ctx: AppContext, payload: Dict[str, Any], text: str
             budget = 450 * 1024
         if not encoded or len(encoded) > budget:
             return Response(status_code=503)
+        asset_cache = getattr(ctx, "image_asset_cache", None)
+        if asset_cache is not None and view in ("overview", "list"):
+            rows = (payload.get("view_rows") or [])[:1 if view == "overview" else 15]
+            urls = [_profile_icon_url(payload.get("profile_icon"))]
+            urls.extend(_champion_icon_url(row.get("champion_id")) for row in rows)
+            if view == "list":
+                urls.extend(_item_icon_url(item) for row in rows for item in row.get("items", []))
+            # Existing bounded refresh queue only; never enable blocking mode
+            # for a user-facing BDU product, even with an env override.
+            prefetch_image_urls(asset_cache, urls, max_assets=72 if view == "list" else 2,
+                                blocking_network=False)
         return Response(content=encoded, media_type="image/png", headers={
             "X-Image-Bytes": str(len(encoded)), "X-Image-Cache": "miss",
             "X-Image-Assets": "local-only", "Cache-Control": "no-store",

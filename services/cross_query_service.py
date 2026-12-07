@@ -13,7 +13,10 @@ from services.cross_formatter import (
     BattleAccessError, BattleIdentityError, build_cross_pretty, validate_public_profile,
 )
 from services.cross_snapshot_service import get_cross_snapshot, upsert_cross_snapshot
-from services.lol_static import REGION_CODE_NAMES, format_last_game_activity, last_game_timestamp_ms, resolve_region_display
+from services.lol_static import (
+    REGION_CODE_NAMES, format_last_game_activity, get_static_lol_data,
+    last_game_timestamp_ms, resolve_region_display,
+)
 from so1_client import So1ClientError
 from services.storage_governance import SNAPSHOT_MAX_AGE_DAYS
 
@@ -72,6 +75,8 @@ class _BattleState:
         self.inflight: Dict[str, asyncio.Task] = {}
         self.invalidated: set[asyncio.Task] = set()
         self.writes: set[asyncio.Task] = set()
+        self.static_refresh: Optional[asyncio.Task] = None
+        self.static_refresh_after = 0.0
 
 
 def _state(ctx: AppContext) -> _BattleState:
@@ -184,6 +189,27 @@ def _queue_snapshot(ctx: AppContext, state: _BattleState, *, name: str,
     task = asyncio.create_task(save())
     state.writes.add(task)
     task.add_done_callback(state.writes.discard)
+
+
+def _schedule_static_refresh(ctx: AppContext, state: _BattleState) -> None:
+    # The only network work here is optional game-name metadata, never
+    # another player query. At most one bounded background refresh per app.
+    if not isinstance(ctx, AppContext) or isinstance(ctx.cross_cache.get("lol_static_zh_cn"), dict):
+        return
+    if state.static_refresh is not None and not state.static_refresh.done():
+        return
+    now = time.monotonic()
+    if now < state.static_refresh_after:
+        return
+    state.static_refresh_after = now + 60
+
+    async def refresh():
+        try:
+            await asyncio.to_thread(get_static_lol_data, cache=ctx.cross_cache, logger=ctx.logger)
+        except Exception:
+            logger.warning("battle static metadata refresh unavailable")
+
+    state.static_refresh = asyncio.create_task(refresh())
 
 
 def _activity_payload(name: str, region: str, basic: Dict[str, Any]) -> Dict[str, Any]:
@@ -318,6 +344,7 @@ async def query_cross(ctx: AppContext, *, name: str, region: Optional[str], outp
             else:
                 response = pretty
             state.data.set(key, (started, pretty))
+            _schedule_static_refresh(ctx, state)
             _queue_snapshot(ctx, state, name=name, region=region_str, payload=pretty,
                             binding=_identity_binding(basic))
             return response

@@ -201,7 +201,7 @@ def resolve_battle_context(token: Any, name: str, region: str,
 
 def battle_source_label(payload: Mapping[str, Any]) -> str:
     if payload.get("is_stale") is True:
-        return "历史快照"
+        return "战绩历史快照"
     if payload.get("history_available") is False and payload.get("view") != "time":
         return "部分数据"
     return {"live": "实时查询", "cache": "短期缓存", "local": "本地帮助"}.get(
@@ -265,6 +265,10 @@ def select_battle_view(payload: Mapping[str, Any], intent: BattleQueryIntent,
     rows = model.get("rows")
     if not isinstance(rows, list):
         raise ValueError("战绩数据不可用")
+    if payload.get("history_available") is False and (
+        intent.mode or intent.view not in ("overview", "ranked")
+    ):
+        raise ValueError("近期详细战绩暂不可用，请稍后再试")
     selected = [row for row in rows if not intent.mode or row.get("mode") == intent.mode]
     summary = battle_summary(selected)
     mode_stats = {key: battle_summary([r for r in selected if r.get("mode") == key])
@@ -272,7 +276,8 @@ def select_battle_view(payload: Mapping[str, Any], intent: BattleQueryIntent,
     result = {**payload, "view": intent.view, "view_mode": intent.mode,
               "view_rows": selected, "view_summary": summary,
               "view_modes": mode_stats, "view_ranked": model.get("ranked", []),
-              "view_summary_text": make_battle_summary_text(selected, summary),
+              "view_summary_text": "近期详细战绩暂不可用，基础资料已获取"
+              if payload.get("history_available") is False else make_battle_summary_text(selected, summary),
               "battle_query_version": BATTLE_QUERY_VERSION}
     if intent.view == "list":
         result["battle_context"] = create_battle_context(name, region, intent.mode, selected)
@@ -321,7 +326,7 @@ def format_battle_view_text(payload: Mapping[str, Any]) -> str:
             row = rows[0]
             lines.append(f"最近一场｜{row['champion']} · {row['queue']} · {_result(row)} · {_kda(row)}")
         else:
-            lines.append("暂无可用近期对局")
+            lines.append("近期详细战绩暂不可用" if payload.get("history_available") is False else "暂无可用近期对局")
         lines.append(_text(payload.get("view_summary_text")))
         lines.append("更多：列表 / 第N场 / 排位 / 英雄 / 表现 / 模式 / 时间 / 帮助")
     elif view == "list":
@@ -347,7 +352,7 @@ def format_battle_view_text(payload: Mapping[str, Any]) -> str:
         for key, row in payload.get("view_modes", {}).items():
             lines.append(f"{BDU_MODE_NAMES[key]}｜{row['count']}场 · 胜率 {_percent(row['winrate'])} · KDA {_number(row['avg_kda'])}")
     elif view == "performance":
-        lines.append("按游戏模式分别统计；均值只使用有效字段")
+        lines.append("分模式统计；均值只用有效字段；0死时KDA分母按1计算")
         for key, row in payload.get("view_modes", {}).items():
             lines.extend([f"{BDU_MODE_NAMES[key]}｜{row['count']}场",
                           f"参团 {_percent(row['avg_kp'])}（{row['kp_samples']}场） · KDA {_number(row['avg_kda'])}",
@@ -360,7 +365,9 @@ def format_battle_view_text(payload: Mapping[str, Any]) -> str:
                       f"伤害 {_number(row.get('damage'))} · 承伤 {_number(row.get('damage_taken'))} · 经济 {_number(row.get('gold'))}",
                       f"物理/魔法/真实 {_number(row.get('physical'))}/{_number(row.get('magic'))}/{_number(row.get('true_damage'))}",
                       f"参团 {_percent(row.get('kp'))} · 伤害占比 {_percent(row.get('damage_share'))}",
-                      "装备ID：" + " / ".join(str(v) for v in row.get("items", []) if v) or "装备：暂无",
+                      "装备ID：" + (" / ".join(str(v) for v in row.get("items", []) if v) or "暂无"),
+                      "技能ID：" + (" / ".join(str(v) for v in row.get("spells", []) if v) or "暂无"),
+                      "符文ID：" + (" / ".join(str(v) for v in row.get("runes", []) if v) or "暂无"),
                       "对局参赛英雄（不含其他玩家身份）"])
         for peer in row.get("participants") or []:
             lines.append(f"队伍{_number(peer.get('team'))}｜{peer['champion']}{'（目标）' if peer.get('target') else ''}｜{_kda(peer)} · 伤害 {_number(peer.get('damage'))}")

@@ -66,3 +66,11 @@ class BattleViewTests(unittest.TestCase):
             self.assertGreaterEqual(img.width, 360)
             self.assertGreaterEqual(img.height, 420)
         print(f"BDU synthetic overview: {len(response.body)} bytes, {elapsed:.1f} ms")
+
+
+    def test_partial_overview_does_not_claim_empty_history(self):
+        data = select_battle_view({**self.payload, "battle_v2": build_battle_v2({"puuid": "self"}, {}, [], {}),
+                                  "history_available": False}, BattleQueryIntent(), name=self.name)
+        self.assertIn("近期详细战绩暂不可用", format_battle_view_text(data))
+        with self.assertRaises(ValueError):
+            select_battle_view({**data, "history_available": False}, BattleQueryIntent(view="list"), name=self.name)
