@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 from core.context import AppContext
 from services.service_quality import measured, span
 from services.cross_formatter import (
-    BattleAccessError, BattleIdentityError, build_cross_pretty, validate_public_profile,
+    BattleAccessError, BattleIdentityError, build_cross_pretty, validate_battle_identity,
 )
 from services.cross_snapshot_service import get_cross_snapshot, upsert_cross_snapshot
 from services.lol_static import (
@@ -31,7 +31,7 @@ def consume_cross_raw(raw_payload: Dict[str, Any]) -> Dict[str, Any]:
     errors: List[Dict[str, Any]] = []
     for url, payload in raw_payload.items():
         data_obj = payload.get("data") if isinstance(payload, dict) else payload
-        success = bool(payload.get("success")) if isinstance(payload, dict) else data_obj is not None
+        success = payload.get("success") is True if isinstance(payload, dict) else False
         if not success:
             err = payload.get("error") if isinstance(payload, dict) else None
             errors.append(
@@ -245,7 +245,7 @@ async def query_cross_time(ctx: AppContext, *, name: str, region: Optional[str])
             else:
                 raw = await ctx.so1_client.query_summoner(name, region_name=region_str or None)
                 basic = consume_cross_raw(raw)["basic"]
-            basic = validate_public_profile(name, region_str, basic)
+            basic = validate_battle_identity(name, region_str, basic)
             _check_fresh_authorization(state, name, started)
         except (BattleAccessError, BattleIdentityError, So1ClientError):
             _mark_revoked(state, name)
@@ -259,9 +259,12 @@ async def query_cross_time(ctx: AppContext, *, name: str, region: Optional[str])
 
 async def _recover_history(ctx: AppContext, name: str, region: str, basic: Dict[str, Any],
                            rank: Any, pretty: Dict[str, Any]) -> Dict[str, Any]:
-    """Only a fresh authorized profile plus typed transient history failure
-    can admit a historical record. Old unbound snapshots remain unusable."""
-    db = getattr(ctx, "db", None)
+    """A live overview is not a new successful history response.
+
+    Keep the previously admitted PUBLIC-only historical reuse boundary.
+    Unverified metadata must not revive previously collected history.
+    """
+    db = getattr(ctx, "db", None) if basic.get("privacy") == "PUBLIC" else None
     row = await get_cross_snapshot(db, query_name=name, region=region or "AUTO") if db else None
     cached = row.get("payload_pretty") if isinstance(row, dict) and row.get("is_success") else None
     observed = cached.get("data_updated_at_ms") if isinstance(cached, dict) else None
@@ -303,9 +306,12 @@ async def query_cross(ctx: AppContext, *, name: str, region: Optional[str], outp
         try:
             raw = await ctx.so1_client.query_summoner(name, region_name=region_str or None)
             parsed = consume_cross_raw(raw)
-            basic = validate_public_profile(name, region_str, parsed["basic"])
+            basic = validate_battle_identity(name, region_str, parsed["basic"])
             rank, history = parsed["rank"], parsed["history"]
             partial = parsed["recoverable_history_failure"] and history is None
+            if history is None and not partial:
+                # A failed history response is not an empty successful result.
+                raise So1ClientError("so1 match history lookup failed")
             if partial and output_format == "raw":
                 raise RuntimeError("原始战绩暂不可用")
             with span("parse"):
@@ -345,8 +351,11 @@ async def query_cross(ctx: AppContext, *, name: str, region: Optional[str], outp
                 response = pretty
             state.data.set(key, (started, pretty))
             _schedule_static_refresh(ctx, state)
-            _queue_snapshot(ctx, state, name=name, region=region_str, payload=pretty,
-                            binding=_identity_binding(basic))
+            # Preserve existing persistent retention eligibility; a fresh
+            # successful response need not be retained as historical data.
+            if basic.get("privacy") == "PUBLIC":
+                _queue_snapshot(ctx, state, name=name, region=region_str, payload=pretty,
+                                binding=_identity_binding(basic))
             return response
         except (BattleAccessError, BattleIdentityError):
             _mark_revoked(state, name)

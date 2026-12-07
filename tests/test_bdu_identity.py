@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from cache import TTLCache
-from services.cross_formatter import BattleAccessError, BattleIdentityError, validate_public_profile, verified_match_player
+from services.cross_formatter import BattleIdentityError, validate_battle_identity, verified_match_player
 from services.cross_query_service import query_cross, query_cross_time, _state, _identity_binding
 from services.lol_static import format_last_game_activity, last_game_timestamp_ms
 from so1_client import LEGACY_BASIC_URL, LEGACY_RANKED_URL, LEGACY_HISTORY_URL, So1ClientError
@@ -35,26 +35,27 @@ def context(raw):
 
 
 class BattleIdentityTests(unittest.IsolatedAsyncioTestCase):
-    def test_identity_and_permission(self):
-        self.assertEqual(validate_public_profile("Fixture#12345", "艾欧尼亚", profile())["puuid"], "target")
-        for change in ({"privacy": "PRIVATE"}, {"privacy": None}, {"privacy": "UNKNOWN"}):
-            with self.assertRaises(BattleAccessError):
-                validate_public_profile("Fixture#12345", "", profile(**change))
+    def test_identity_independent_of_metadata(self):
+        self.assertEqual(validate_battle_identity("Fixture#12345", "艾欧尼亚", profile())["puuid"], "target")
+        absent = profile()
+        absent.pop("privacy")
+        for basic in (profile(privacy="PRIVATE"), profile(privacy=None), profile(privacy="UNKNOWN"), absent):
+            self.assertEqual(validate_battle_identity("Fixture#12345", "", basic)["puuid"], "target")
         for change in ({"_resolved_puuid": "wrong"}, {"tagLine": "99999"}, {"_resolved_server_id": ""}):
             with self.assertRaises(BattleIdentityError):
-                validate_public_profile("Fixture#12345", "", profile(**change))
+                validate_battle_identity("Fixture#12345", "", profile(**change))
         with self.assertRaises(BattleIdentityError):
-            validate_public_profile("Fixture#12345", "HN10", profile())
+            validate_battle_identity("Fixture#12345", "HN10", profile())
         with self.assertRaises(BattleIdentityError):
             verified_match_player({"participants": [{"puuid": "wrong", "riotIdGameName": "Fixture",
                                                     "riotIdTagline": "12345"}]}, "target")
         with self.assertRaises(BattleIdentityError):
             verified_match_player({"participants": [{"puuid": "target"}, {"puuid": "target"}]}, "target")
 
-    async def test_private_and_wrong_participant_never_publish(self):
+    async def test_wrong_participant_never_publishes(self):
         for raw, error in (
-            (upstream(profile(privacy="PRIVATE")), BattleAccessError),
             (upstream(history=[{"participants": [{"puuid": "wrong"}]}]), BattleIdentityError),
+            (upstream(profile(tagLine="wrong")), BattleIdentityError),
         ):
             ctx = context(raw)
             with self.assertRaises(error):
@@ -94,9 +95,8 @@ class BattleIdentityTests(unittest.IsolatedAsyncioTestCase):
         ctx.so1_client.query_summoner.assert_not_awaited()
         ctx.ensure_db.assert_not_called()
         _state(ctx).activity = TTLCache(ttl_seconds=0)
-        ctx.so1_client.query_profile.return_value = profile(privacy="PRIVATE")
-        with self.assertRaises(BattleAccessError):
-            await query_cross_time(ctx, name="Fixture#12345", region=None)
+        ctx.so1_client.query_profile.return_value = profile(privacy="UNKNOWN", lastGameDate=1780000000000)
+        self.assertEqual((await query_cross_time(ctx, name="Fixture#12345", region=None))["last_game_time_ms"], 1780000000000)
 
     async def test_ambiguous_refusal_cannot_revive_old_snapshot(self):
         ctx = context(upstream())
@@ -159,12 +159,52 @@ class BattleIdentityTests(unittest.IsolatedAsyncioTestCase):
         with patch("services.cross_formatter.get_static_lol_data", return_value={}):
             await query_cross(ctx, name="Fixture#12345", region="HN1", output_format="pretty")
             await query_cross(ctx, name="Fixture#12345", region=None, output_format="pretty")
-            ctx.so1_client.query_summoner.return_value = upstream(profile(privacy="PRIVATE"))
-            with self.assertRaises(BattleAccessError):
+            ctx.so1_client.query_summoner.side_effect = So1ClientError("upstream refusal")
+            with self.assertRaisesRegex(RuntimeError, "战绩查询暂不可用"):
                 await query_cross(ctx, name="fixture#12345", region=None, output_format="raw")
             self.assertEqual(len(_state(ctx).data), 0)
-            with self.assertRaises(BattleAccessError):
+            with self.assertRaises(So1ClientError):
                 await query_cross_time(ctx, name="Fixture#12345", region="艾欧尼亚")
             self.assertEqual(len(_state(ctx).activity), 0)
             if _state(ctx).writes:
                 await asyncio.gather(*list(_state(ctx).writes))
+
+
+    async def test_successful_live_response_metadata_does_not_change_projection(self):
+        from tests.test_bdu_model import game
+        absent = profile()
+        absent.pop("privacy")
+        for basic in (profile(privacy="PRIVATE"), profile(privacy=None), profile(privacy="UNKNOWN"), absent):
+            with self.subTest(metadata=basic.get("privacy")):
+                row = game(1, fields={"puuid": "target"})
+                ctx = context(upstream(basic=basic, history=[row]))
+                data = await query_cross(ctx, name="Fixture#12345", region=None, output_format="pretty")
+                self.assertTrue(data["identity_verified"])
+                self.assertEqual(data["battle_v2"]["summary"]["count"], 1)
+                self.assertEqual(data["battle_v2"]["rows"][0]["match_id"], "1")
+                ctx.ensure_db.assert_not_called()
+
+    async def test_explicit_failed_history_with_embedded_data_is_not_delivered(self):
+        from tests.test_bdu_model import game
+        raw = upstream()
+        raw[LEGACY_HISTORY_URL] = {
+            "success": False, "data": [game(1, fields={"puuid": "target"})],
+            "error": {"errCode": "ERR_FORBIDDEN"},
+        }
+        ctx = context(raw)
+        with patch("services.cross_query_service.get_cross_snapshot", new=AsyncMock()) as read:
+            with self.assertRaisesRegex(RuntimeError, "战绩查询暂不可用"):
+                await query_cross(ctx, name="Fixture#12345", region=None, output_format="pretty")
+            read.assert_not_awaited()
+        self.assertEqual(len(_state(ctx).data), 0)
+
+    async def test_unverified_metadata_never_revives_historical_history(self):
+        raw = upstream(profile(privacy="PRIVATE", lastGameDate=1780000000000))
+        raw[LEGACY_HISTORY_URL] = {"success": False, "recoverable_history_failure": True}
+        ctx = context(raw)
+        ctx.db = Mock()
+        with patch("services.cross_query_service.get_cross_snapshot", new=AsyncMock()) as read:
+            result = await query_cross(ctx, name="Fixture#12345", region=None, output_format="pretty")
+            read.assert_not_awaited()
+        self.assertFalse(result["history_available"])
+        self.assertFalse(result["is_stale"])

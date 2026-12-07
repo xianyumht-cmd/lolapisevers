@@ -38,11 +38,12 @@ def _identity_text(value: Any) -> str:
     return unicodedata.normalize("NFC", str(value or "").strip()).casefold()
 
 
-def validate_public_profile(name: str, region: str, basic: Any) -> Dict[str, Any]:
-    """Require independent resolution, matching overview and explicit public status.
+def validate_battle_identity(name: str, region: str, basic: Any) -> Dict[str, Any]:
+    """Verify identity in data already returned by the upstream provider.
 
-    Current group delivery has no trusted proof of player ownership. The
-    PRIVATE sample does not authorize delivery; missing privacy also fails closed.
+    Privacy metadata is not a documented result-code contract. Do not invent
+    an additional live-query denial from an unverified enum. Upstream access
+    decisions and applicable data-use restrictions remain authoritative.
     """
     if not isinstance(basic, dict) or name.count("#") != 1:
         raise BattleIdentityError()
@@ -63,8 +64,6 @@ def validate_public_profile(name: str, region: str, basic: Any) -> Dict[str, Any
         _identity_text(server), _identity_text(REGION_CODE_NAMES.get(server, server))
     }:
         raise BattleIdentityError()
-    if basic.get("privacy") != "PUBLIC":
-        raise BattleAccessError()
     return basic
 
 
@@ -93,7 +92,7 @@ def build_cross_pretty(
     basic_obj = basic if isinstance(basic, dict) else {}
     rank_obj = rank if isinstance(rank, dict) else {}
     history_list = history if isinstance(history, list) else []
-    validate_public_profile(name, region, basic_obj)
+    validate_battle_identity(name, region, basic_obj)
     target_puuid = basic_obj["puuid"]
     if not isinstance(history, list):
         raise BattleIdentityError()

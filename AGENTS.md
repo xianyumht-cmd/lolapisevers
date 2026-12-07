@@ -154,3 +154,10 @@ Treat configuration behavior as one cross-surface contract. Runtime logic and th
 - Preserve live business results when optional cache or telemetry persistence fails. Never let a cleanup scheduler increase upstream login/query traffic. Measure actual containing volumes and distinguish allocated/logical/physical bytes and incomplete measurements.
 - Do not purge database recovery logs, compact tables, delete current/resumable deployment artifacts, backups, credentials, or unique business records automatically without independently verified ownership, recovery requirements and an authorized retention policy.
 - Regression coverage must exercise stale data, capacity admission, concurrent maintenance, disk pressure, partial failures and preservation of protected artifacts. A new runtime module must be included in the immutable V3 source manifest, and production acceptance is not implied by CI.
+
+
+## 12. Capability preservation (CPP)
+
+- Optimization, refactoring and reliability work must preserve existing legitimate product capabilities and approved API semantics. Do not invent business denial rules or reduce valid query coverage from undocumented metadata or assumptions. Verify the upstream response contract and distinguish identity/data correctness from upstream access decisions.
+- Honor actual access restrictions, explicit upstream refusals and applicable data-use limits. A successful transport response is not by itself proof of authorization for every field. Do not introduce alternate access paths to bypass refusal, and do not use stored data to circumvent a denial.
+- Before release, compare old/new behavior on representative authorized success, missing/unknown optional metadata, upstream errors, identity mismatch and fallback cases. Clearly disclose intentional compatibility changes; synthetic green CI alone does not establish live compatibility. Obtain product approval for deliberate scope reductions unrelated to required security or correctness.
