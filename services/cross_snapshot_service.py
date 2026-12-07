@@ -18,7 +18,7 @@ async def upsert_cross_snapshot(
     region: str,
     display_name: str,
     payload_pretty: Dict[str, Any],
-    payload_raw: Dict[str, Any],
+    payload_raw: Optional[Dict[str, Any]],
 ) -> None:
     if db is None:
         return

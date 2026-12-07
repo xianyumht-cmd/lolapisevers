@@ -249,7 +249,7 @@ def build_cross_image_response(ctx: AppContext, payload: Dict[str, Any]) -> Resp
         section_y = outer + header_height + 14
         draw.rounded_rectangle((outer, section_y, width - outer, section_y + section_height), radius=13, fill=panel)
         draw.text((outer + 20, section_y + 17), "近期战绩", fill=text, font=heading_font)
-        draw.text((outer + 122, section_y + 19), f"最近{len(rows)}场 · 最后在线 {last_online}", fill=muted, font=small_font)
+        draw.text((outer + 122, section_y + 19), f"最近{len(rows)}场 · 最后对局 {last_online}", fill=muted, font=small_font)
 
         rows_y = section_y + section_height
         if not rows:
