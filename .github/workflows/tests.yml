@@ -35,6 +35,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -52,6 +54,34 @@ jobs:
 
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
+
+      - name: Render BDU before and after with synthetic data
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git cat-file -e "$BASE_SHA^{commit}" || git fetch --depth=1 origin "$BASE_SHA"
+          if git diff --quiet "$BASE_SHA" HEAD -- renderers/cross_image.py renderers/image_utils.py services/battle_delivery.py tests/bdu_render_evidence.py; then
+            exit 0
+          fi
+          if ! fc-list :lang=zh | rg -q 'Noto Sans CJK'; then
+            sudo apt-get update -qq
+            sudo apt-get install --no-install-recommends -y fonts-noto-cjk
+          fi
+          baseline="$RUNNER_TEMP/bdu-render-baseline"
+          evidence="$RUNNER_TEMP/bdu-render-evidence"
+          git worktree add --detach "$baseline" "$BASE_SHA"
+          PYTHONPATH="$baseline" python tests/bdu_render_evidence.py --output "$evidence/before"
+          PYTHONPATH="$GITHUB_WORKSPACE" python tests/bdu_render_evidence.py --output "$evidence/after"
+
+      - name: Upload synthetic BDU comparison
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bdu-render-evidence
+          path: ${{ runner.temp }}/bdu-render-evidence/
+          if-no-files-found: ignore
+          retention-days: 30
 
   windows-unittest:
     runs-on: windows-latest

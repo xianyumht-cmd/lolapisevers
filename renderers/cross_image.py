@@ -13,7 +13,7 @@ from renderers.cross_svg import build_cross_svg_response
 from renderers.query_text_card import build_query_text_card_response
 from services.battle_delivery import battle_source_label, format_battle_time_text
 from services.cross_formatter import BDU_MODE_NAMES
-from services.lol_static import format_last_game_activity
+from services.lol_static import SPELL_NAMES, format_last_game_activity
 from renderers.image_utils import (
     encode_png_limited,
     fit_text,
@@ -558,7 +558,280 @@ def _bdu_list(ctx: AppContext, payload: Dict[str, Any], annotations: tuple[str, 
         text(outer, 144, "当前范围暂无有效对局", main)
     _draw_bdu_annotations(draw, width, rows_end + 7, annotations)
     text(outer, height - 39, image_footer_left(), small, _BDU_MUTED, 440)
-    return encode_png_limited(image, max_bytes=450 * 1024)
+    return encode_png_limited(image, max_bytes=_BDU_IMAGE_BUDGETS["list"], prefer_palette=True)
+
+
+# These views use bounded tables: no layout depends on the length of user text.
+_BDU_CARD_WIDTH = 720
+_BDU_CARD_LEFT = 18
+_BDU_CARD_RIGHT = _BDU_CARD_WIDTH - _BDU_CARD_LEFT
+_BDU_CARD_GRID = (24, 240, 472)
+
+
+class _BattleCard:
+    def __init__(self, payload: Dict[str, Any], title: str, height: int, *, identity: str = ""):
+        from PIL import Image, ImageDraw
+
+        self.image = Image.new("RGB", (_BDU_CARD_WIDTH, height), _BDU_BG)
+        self.draw = ImageDraw.Draw(self.image)
+        self.text(18, 12, title, size=26, bold=True, width=500)
+        self.text(560, 19, battle_source_label(payload), color=_BDU_ACCENT, width=142)
+        label = identity or payload.get("name") or "未知玩家"
+        game_name, separator, tag = " ".join(str(label).split()).partition("#")
+        if separator and 0 < len(tag) <= 16:
+            font = load_image_font(17)
+            tag_width = self.draw.textlength("#" + tag, font=font)
+            label = fit_text(self.draw, game_name, font, max(1, 680 - int(tag_width))) + "#" + tag
+        self.text(18, 49, label, color=_BDU_MUTED, width=684)
+        if payload.get("is_stale"):
+            stamp = "历史记录采集：" + str(payload.get("snapshot_updated_at") or "未知")
+        else:
+            updated = format_last_game_activity(payload.get("data_updated_at_ms"))
+            stamp = f"查询时间：{updated}（北京时间）" if updated else "查询时间未知"
+        self.text(18, height - 28, stamp, size=14, color=_BDU_MUTED, width=382)
+        self.text(408, height - 28, f"{image_footer_left()} · {image_footer_right()}",
+                  size=13, color=_BDU_MUTED, width=294)
+
+    def text(self, x: int, y: int, text: Any, *, width: int, size: int = 17,
+             color: tuple[int, int, int] = _BDU_TEXT, bold: bool = False) -> None:
+        font = load_image_font(size, bold=bold)
+        # External display strings stay on a single line even on bad input.
+        label = " ".join(str(text).split()) if text is not None else ""
+        self.draw.text((x, y), fit_text(self.draw, label, font, width), fill=color, font=font)
+
+    def panel(self, y: int, height: int, *, fill: tuple[int, int, int] = _BDU_PANEL) -> None:
+        self.draw.rectangle((_BDU_CARD_LEFT, y, _BDU_CARD_RIGHT - 1, y + height - 1), fill=fill)
+
+    def bar(self, x: int, y: int, width: int, amount: float, color: tuple[int, int, int]) -> None:
+        self.draw.rectangle((x, y, x + width - 1, y + 4), fill=(48, 62, 78))
+        pixels = round(width * min(1, max(0, amount)))
+        if pixels > 0:
+            self.draw.rectangle((x, y, x + pixels - 1, y + 4), fill=color)
+
+    def empty(self, message: str) -> None:
+        self.panel(79, 53)
+        self.text(31, 94, message, color=_BDU_MUTED, width=652)
+
+    def encode(self, budget: int) -> bytes:
+        return encode_png_limited(self.image, max_bytes=budget, prefer_palette=True)
+
+
+def _bdu_percent(value: Any) -> str:
+    return f"{value:.1f}%" if type(value) in (int, float) else "—"
+
+
+def _bdu_ranked(payload: Dict[str, Any], budget: int) -> bytes:
+    rows = payload.get("view_ranked") or []
+    if len(rows) > 8:
+        raise ValueError("ranked rows exceed dedicated layout")
+    card = _BattleCard(payload, "排位统计", 79 + max(1, len(rows)) * 94 + 31)
+    if not rows:
+        card.empty("暂无可用排位资料")
+    for index, rank in enumerate(rows):
+        y = 79 + index * 94
+        card.panel(y, 87)
+        queue = rank.get("queue") or "排位"
+        current = str(rank.get("current") or "暂无").removeprefix(queue + " ")
+        card.text(31, y + 7, queue, color=_BDU_ACCENT, width=194)
+        card.text(31, y + 32, current, size=21, bold=True, width=245)
+        card.text(31, y + 62, f"胜 {_bdu_number(rank.get('wins'))}  ·  负 {_bdu_number(rank.get('losses'))}",
+                  color=_BDU_MUTED, width=246)
+        card.text(286, y + 12, "最高 " + str(rank.get("highest") or "暂无"), width=398)
+        card.text(286, y + 46, "上赛季 " + str(rank.get("previous") or "暂无"), width=398)
+    return card.encode(budget)
+
+
+def _bdu_summary_table(payload: Dict[str, Any], budget: int) -> bytes:
+    is_champion = payload["view"] == "champions"
+    rows = ([(row["champion"], row) for row in payload.get("view_champions", [])] if is_champion else
+            [(BDU_MODE_NAMES.get(mode, mode), row) for mode, row in payload.get("view_modes", {}).items()])
+    if len(rows) > 15:
+        raise ValueError("summary rows exceed BDU projection")
+    count = len(payload.get("view_rows") or [])
+    title = "英雄分析" if is_champion else "模式分布"
+    mode = BDU_MODE_NAMES.get(payload.get("view_mode"))
+    scope = f"{mode} · 近{count}场" if mode else f"近{count}场"
+    card = _BattleCard(payload, f"{title} · {scope}", 119 + max(1, len(rows)) * 34 + 34)
+    if not rows:
+        card.empty("当前范围暂无有效对局")
+    else:
+        for x, label in ((28, "英雄" if is_champion else "模式"), (230, "场次"),
+                         (310, "占近期场次"), (490, "胜率"), (606, "场均 KDA")):
+            card.text(x, 83, label, color=_BDU_MUTED, width=96)
+    for index, (label, row) in enumerate(rows):
+        y = 119 + index * 34
+        if index % 2 == 0:
+            card.panel(y, 33)
+        card.text(28, y + 6, label, width=190)
+        card.text(230, y + 6, row["count"], width=62)
+        card.bar(312, y + 15, 145, row["count"] / max(1, count), _BDU_ACCENT)
+        card.text(490, y + 6, _bdu_percent(row.get("winrate")), width=101)
+        card.text(606, y + 6, _bdu_number(row.get("avg_kda")), width=80)
+    return card.encode(budget)
+
+
+def _bdu_performance(payload: Dict[str, Any], budget: int) -> bytes:
+    rows = list(payload.get("view_modes", {}).items())
+    if len(rows) > len(BDU_MODE_NAMES):
+        raise ValueError("performance rows exceed BDU projection")
+    count = len(payload.get("view_rows") or [])
+    mode = BDU_MODE_NAMES.get(payload.get("view_mode"))
+    scope = f"{mode} · 近{count}场" if mode else f"近{count}场"
+    card = _BattleCard(payload, f"表现分析 · {scope}", 107 + max(1, len(rows)) * 108 + 35)
+    if not rows:
+        card.empty("当前范围暂无有效对局")
+    else:
+        card.text(22, 78, "均值只计有效样本 · KDA 的 0 死分母按 1 计算",
+                  color=_BDU_MUTED, width=673)
+    for index, (mode, row) in enumerate(rows):
+        y = 107 + index * 108
+        card.panel(y, 101)
+        title = f"{BDU_MODE_NAMES.get(mode, mode)} · {row['count']}场"
+        card.text(29, y + 7, title, color=_BDU_ACCENT, bold=True, width=265)
+        card.text(311, y + 7, f"场均对英雄伤害 {_bdu_number(row.get('avg_damage'))}", width=385)
+        metrics = (
+            f"参团 {_bdu_percent(row.get('avg_kp'))} ({row['kp_samples']}场)",
+            f"场均 KDA {_bdu_number(row.get('avg_kda'))}",
+            f"伤害占比 {_bdu_percent(row.get('avg_damage_share'))}",
+            f"承伤占比 {_bdu_percent(row.get('avg_taken_share'))}",
+            f"经济占比 {_bdu_percent(row.get('avg_gold_share'))}",
+        )
+        for column, metric in enumerate(metrics):
+            card.text(_BDU_CARD_GRID[column % 3] + 5, y + 32 + 22 * (column // 3), metric, width=211)
+        types = " / ".join(_bdu_number(row.get("avg_" + name)) for name in ("physical", "magic", "true_damage"))
+        card.text(29, y + 77, "场均物理 / 魔法 / 真实伤害   " + types, color=_BDU_MUTED, width=659)
+    return card.encode(budget)
+
+
+def _bdu_metadata(ctx: AppContext) -> dict:
+    cache = getattr(ctx, "cross_cache", None)
+    data = cache.get("lol_static_zh_cn") if cache is not None else None
+    return data if isinstance(data, dict) else {}
+
+
+def _bdu_asset_label(value: Any, names: dict) -> str:
+    if type(value) is not int:
+        return "暂无"
+    if value == 0:
+        return "空"
+    label = names.get(str(value))
+    return label if isinstance(label, str) and label.strip() and not label.strip().isdigit() else "未识别"
+
+
+def _bdu_match_assets(
+    card: _BattleCard, ctx: AppContext, match: dict, rune_rows: tuple[list, ...],
+) -> None:
+    metadata = _bdu_metadata(ctx)
+    item_names = metadata.get("items") or {}
+    card.panel(233, 119 + 25 * len(rune_rows))
+    card.text(30, 240, "装备", color=_BDU_MUTED, width=66)
+    for index, item in enumerate(match.get("items") or (None,)):
+        x, y = 30 + (index % 4) * 166, 261 + (index // 4) * 27
+        if _bdu_local_icon(ctx, card.image, _item_icon_url(item), x, y, 23):
+            if str(item) in item_names:
+                card.text(x + 28, y + 2, _bdu_asset_label(item, item_names), size=14, width=135)
+        else:
+            card.text(x, y + 2, _bdu_asset_label(item, item_names), size=16, width=163)
+    spell_names = {**SPELL_NAMES, **(metadata.get("spells") or {})}
+    spells = "  /  ".join(_bdu_asset_label(s, spell_names) for s in match.get("spells") or ()) or "暂无"
+    card.text(30, 329, "技能  " + spells, width=656)
+    rune_names = metadata.get("runes") or {}
+    for row, values in enumerate(rune_rows):
+        y = 354 + row * 25
+        card.text(30, y, "符文" if row == 0 else "", color=_BDU_MUTED, width=52)
+        for slot, value in enumerate(values or [None]):
+            card.text(82 + slot * 100, y, _bdu_asset_label(value, rune_names), size=16, width=96)
+
+
+def _bdu_match(ctx: AppContext, payload: Dict[str, Any], budget: int) -> bytes:
+    match = payload["view_match"]
+    participants = match.get("participants") or []
+    runes = match.get("runes") or []
+    if len(participants) > 24 or len(runes) > 12 or len(match.get("items") or ()) > 7:
+        raise ValueError("match exceeds BDU projection")
+    rune_rows = tuple(runes[i:i + 6] for i in range(0, len(runes), 6)) or ([],)
+    rows_y = 415 + (len(rune_rows) - 1) * 25
+    card = _BattleCard(payload, f"对局详情 · 第{payload['view_match_index']}场",
+                       rows_y + max(1, len(participants)) * 30 + 39,
+                       identity=payload.get("view_match_player") or payload.get("name") or "")
+    card.panel(75, 79)
+    has_icon = _bdu_local_icon(ctx, card.image, _champion_icon_url(match.get("champion_id")), 30, 88, 38)
+    card.text(80 if has_icon else 30, 85, match.get("champion") or "未知英雄", size=22, bold=True, width=232)
+    card.text(325, 89, _bdu_result(match) + " · " + _bdu_kda(match), width=362, size=20, color=_BDU_ACCENT)
+    match_stamp = (match.get("game_time") + " 北京时间") if match.get("game_time") else "对局时间未知"
+    card.text(30, 123, f"{match.get('queue') or '未知模式'} · {match_stamp} · {format_duration(match.get('duration'))}",
+              color=_BDU_MUTED, width=658)
+
+    metrics = (
+        "造成伤害 " + _bdu_number(match.get("damage")),
+        "承受伤害 " + _bdu_number(match.get("damage_taken")),
+        "经济 " + _bdu_number(match.get("gold")),
+        "参团 " + _bdu_percent(match.get("kp")),
+        "队伍伤害占比 " + _bdu_percent(match.get("damage_share")),
+    )
+    for index, value in enumerate(metrics):
+        card.text(_BDU_CARD_GRID[index % 3] + 6, 162 + (index // 3) * 24, value, width=215)
+    types = " / ".join(_bdu_number(match.get(key)) for key in ("physical", "magic", "true_damage"))
+    card.text(30, 209, "物理 / 魔法 / 真实伤害   " + types, color=_BDU_MUTED, width=658)
+    _bdu_match_assets(card, ctx, match, rune_rows)
+
+    for x, title in ((30, "队伍"), (126, "玩家 / 英雄"), (338, "K / D / A"), (485, "对英雄伤害")):
+        card.text(x, rows_y - 29, title, color=_BDU_MUTED, width=196)
+    # Team IDs are validated integers in the model. An absent or zero ID
+    # is unknown and belongs after observed teams in stable input order.
+    ordered = sorted(participants, key=lambda row: (not row.get("team"), row.get("team") or 0))
+    max_damage = max((row["damage"] for row in ordered if type(row.get("damage")) is int), default=0)
+    last_team = object()
+    stripe = False
+    for index, player in enumerate(ordered):
+        y = rows_y + index * 30
+        team = player.get("team") or None
+        if team != last_team:
+            stripe = not stripe
+            last_team = team
+        target = player.get("target") is True
+        if target or stripe:
+            card.panel(y, 29, fill=(29, 61, 73) if target else _BDU_PANEL)
+        accent = {100: _BDU_ACCENT, 200: (235, 151, 127)}.get(team, _BDU_MUTED)
+        if match.get("mode") not in {"solo", "flex", "hextech", "aram"}:
+            accent = _BDU_MUTED
+        team_label = f"队 {team}" if type(team) is int and team > 0 else "未知"
+        card.text(30, y + 4, team_label, color=accent, width=91)
+        champion = str(player.get("champion") or "未知英雄")
+        card.text(126, y + 4, f"目标 · {champion}" if target else champion,
+                  width=201, bold=target, color=_BDU_ACCENT if target else _BDU_TEXT)
+        card.text(338, y + 4, _bdu_kda(player), width=136)
+        damage = player.get("damage")
+        card.text(485, y + 4, _bdu_number(damage), width=95)
+        if max_damage > 0 and type(damage) is int:
+            card.bar(592, y + 13, 92, damage / max_damage, _BDU_ACCENT if target else accent)
+    if not participants:
+        card.text(30, rows_y + 4, "暂无参与者数据", color=_BDU_MUTED, width=659)
+    return card.encode(budget)
+
+
+# Encoded PNG ceilings for normal views. The existing absolute delivery ceiling
+# and generic text fallback remain available for an exceptional render failure.
+_BDU_IMAGE_BUDGETS = {
+    "overview": 100 * 1024, "list": 250 * 1024, "match": 150 * 1024,
+    "ranked": 80 * 1024, "champions": 100 * 1024, "performance": 100 * 1024, "modes": 80 * 1024,
+}
+
+
+def _bdu_dedicated_image(ctx: AppContext, payload: Dict[str, Any], annotations: tuple[str, ...]) -> bytes:
+    view = payload.get("view")
+    budget = _BDU_IMAGE_BUDGETS[view]
+    if view == "overview":
+        return _bdu_overview(ctx, payload, annotations)
+    if view == "list":
+        return _bdu_list(ctx, payload, annotations)
+    if view == "match":
+        return _bdu_match(ctx, payload, budget)
+    if view == "ranked":
+        return _bdu_ranked(payload, budget)
+    if view == "performance":
+        return _bdu_performance(payload, budget)
+    return _bdu_summary_table(payload, budget)
 
 
 @measured("render", image=True)
@@ -566,22 +839,26 @@ def build_bdu_image_response(ctx: AppContext, payload: Dict[str, Any], text: str
                              annotations: tuple[str, ...] = ()) -> Response:
     try:
         view = payload.get("view")
-        if view == "overview":
-            encoded = _bdu_overview(ctx, payload, annotations)
-            budget = 100 * 1024
-        elif view == "list":
-            encoded = _bdu_list(ctx, payload, annotations)
-            budget = 450 * 1024
-        else:
-            # The shared text card has a bounded line count and no external
-            # asset dependency. It preserves the same business projection.
+        # The list's preferred 250 KiB target may be exceeded by a valid
+        # icon-heavy image. Preserve its previous 450 KiB hard ceiling.
+        budget = 450 * 1024 if view == "list" else _BDU_IMAGE_BUDGETS.get(view, 450 * 1024)
+        encoded = b""
+        if view in _BDU_IMAGE_BUDGETS:
+            try:
+                encoded = _bdu_dedicated_image(ctx, payload, annotations)
+            except Exception as exc:
+                logger.warning("bdu dedicated image failed view=%s type=%s", view, type(exc).__name__)
+        if not encoded or len(encoded) > budget:
+            if view in ("overview", "list"):
+                return Response(status_code=503)
+            # Preserve the complete business result when the dedicated image
+            # renderer fails. The router still has its text/forward fallback.
             response = build_query_text_card_response("battle", text, {
                 **payload, "source": battle_source_label(payload),
             })
             encoded = bytes(response.body)
-            budget = 450 * 1024
-        if not encoded or len(encoded) > budget:
-            return Response(status_code=503)
+            if not encoded or len(encoded) > 450 * 1024:
+                return Response(status_code=503)
         asset_cache = getattr(ctx, "image_asset_cache", None)
         if asset_cache is not None and view in ("overview", "list"):
             rows = (payload.get("view_rows") or [])[:1 if view == "overview" else 15]

@@ -228,3 +228,22 @@ The original ProgramData update-state.json and github-release-token.txt remain i
 4. Updater-capable service installations can skip intermediate releases if the
    target is a verified forward descendant. A pre-updater installation uses
    the existing verified V3 bootstrap. SBC requires no config or data migration.
+
+## BDU-VQ rendering acceptance
+
+Run python -m tests.bdu_render_evidence --output <directory> to generate
+synthetic PNGs and measurements. The pull request workflow provides comparable
+before/after artifacts with matching inputs on the same Linux runner. Each
+representative view gets three unmeasured warmups and 30 measured renders
+with PNG dimensions, encoded size, actual JSON envelope size including
+Base64, median and P95. Controlled ASGI match measurements run 20 cold/warm
+pairs with a 10 ms synthetic upstream and an eight-query burst. Peak process
+RSS includes the benchmark and ASGI workload. These are fixture measurements.
+
+Update the V3 service through the usual /system one-click update and verify
+the installed build identity. On an authorized test account, check a
+Hextech list then its first match, a standard ranked match and an Arena
+match when available. Review the team grouping, target, items/spells, unknown
+values, source freshness, and guidance. Test plain text and forwarded output
+through the installed GroupGuard. Inspect images at ordinary mobile QQ size.
+A service-only update is sufficient for existing SBC consumers.

@@ -73,12 +73,12 @@ services/storage_governance.py defines canonical policy and an API-owned daemon 
 core/storage_paths.py is the common path registry for local runtime defaults, deployment paths and inventory. The existing project/data directory and project logs/config/state retain their physical paths for backward-compatible upgrade/rollback. The new deployment artifact root is a sibling of the checkout (<project>-data), containing updates, backups and candidates. A distinct control root preserves updater state and token across old/new releases, including Task Scheduler PID/exit marker reconciliation across both staging roots. Existing old staging/backup/candidate locations remain visible. MySQL remains a separately managed server; actual @@datadir and log_bin_basename are diagnostic metadata only. No new upstream requests or additional always-on service.
 
 
-## BDU — Battle Data Utilization (candidate, 2026-12-07)
+## BDU — Battle Data Utilization
 
-GroupGuard sends the same `feature=battle` envelope, with `name` and optional
-`query_tail` / `battle_context`; old `name/region` requests are still accepted.
-The server owns the grammar, resolution/overview/participant identity checks
-and statistics. Live response status is determined by the upstream contract,
+SBC GroupGuard sends typed battle parameters and passes an opaque list context
+when selecting a match. The released route still accepts name/region and
+query_tail through the compatibility adapter. The server owns resolution,
+match and participant identity checks, and statistics. Live response status is determined by the upstream contract,
 not an undocumented profile metadata enum. Upstream access and applicable
 data-use restrictions remain authoritative. The legacy direct API retains
 its ten-row projection; group delivery uses the versioned 15-row model.
@@ -109,9 +109,9 @@ must not use a newly shifted index. The consumer scopes token forwarding by
 backend, group, requester and target, without sending QQ identities to this
 service. This token is not an authorization grant.
 
-Overview and list renderers use bounded local-only resource lookup and optional
-nonblocking refresh, with size budgets; ranked/champions/performance/modes and
-match details use the shared image/text projection. Last activity is the
+Overview and list use bounded local asset lookup with the existing optional
+nonblocking refresh. Every BDU image view has a dedicated layout over the
+same verified business projection. Last activity is the
 observed lastGameDate in Beijing time, not presence. Arena placement is not
 converted to an ordinary win/loss. Statistics are derived from validated
 matches; unverified upstream aggregate denominators are not assumed.
@@ -132,3 +132,33 @@ and snapshot carry no annotations. The service renders generic images and
 text and returns structured battle data. Consumer commands, help and transport
 remain in the consumer. The GroupGuard architecture document records the
 cross-repository responsibility matrix.
+
+## BDU-VQ rendering audit and budgets
+
+PNG budgets apply to the dedicated renderer. The overview retains its
+100 KiB ceiling and 80 KiB encode target without annotations. The list
+keeps its previous 450 KiB ceiling for exceptional icon-heavy images.
+A failed or oversized detail or analysis renderer can use the existing
+generic card with the 450 KiB ceiling. An unrenderable image uses the
+existing compatible text/forward fallback. Existing global delivery
+limits and SHA-256 integrity are unchanged.
+
+| View | SBC renderer and main deficiency | BDU-VQ rendering | PNG target/ceiling | Verification |
+| --- | --- | --- | --- | --- |
+| Overview | Dedicated 820px summary, latest match, freshness, optional guidance | Preserve the existing layout, statistics, guidance and source labels | 80 KiB without guidance, 100 KiB annotated | Compare encoded images; verify live, cache, historical and partial states |
+| List | Dedicated 960px layout with up to 15 rows, including assets; RGB payload could be large | Same rows, layout, ordering, optional annotation, and bounded local assets. Prefer indexed PNG | 250 KiB target, existing 450 KiB ceiling | Compare 15 rows, worst-case assets, context stability and response size |
+| Match | Generic text card, decimal configuration IDs and an unstructured participant report | Verified target identity, compact match metrics and configuration, stable team rows, KDA and damage bars. Keep all 24 supported rows | 150 KiB | Ten-player ranked and Hextech, 24-player Arena, missing data, long names and PNG integrity |
+| Ranked | Generic card repeated queue/rank text and lacked a comparison layout | Align current, highest, and previous ranks with wins and available losses | 80 KiB | Known/unknown history and empty ranked data |
+| Champions | Generic card listed champion results without aligned metrics | Usage counts and share bars, win rate and average KDA | 100 KiB | All supported champion rows and mode-filtered scope |
+| Performance | Generic card repeated long prose per mode | Compact aligned blocks for validated per-mode metrics and sample counts | 100 KiB | Missing denominators, per-mode labels, and filtered scope |
+| Modes | Generic text card made mode counts difficult to compare | Aligned counts, proportion bars, win rate and KDA | 80 KiB | All modes, empty results and non-binary modes |
+| Time | Direct text from verified last-game activity | Preserve text delivery and structured time where requested | No image | Existing time and delivery contract tests |
+| Text, forward, structured | Shared content projection | Preserve existing formats and data; dedicated cards consume the same projection | Existing transport limits | Canonical and legacy wire regression |
+
+New analysis cards use flat bounded canvases and the existing cached fonts
+and PNG encoder. The palette-first pass uses the existing Pillow dependency
+with the fast octree quantizer. Layouts have fixed column widths and bounded
+row counts. Team ordering preserves provider order within the same team,
+uses neutral treatment for unknown or nonstandard groups, and never assumes
+a two-team format for Arena. Rendering neither calls player upstreams nor
+adds new fetch queues, image cache keys, storage fields, or persistent writers.

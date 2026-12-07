@@ -1,5 +1,16 @@
 # Project state
 
+## BDU-VQ — visualization quality and delivery efficiency
+
+Baseline master and latest service Release were d41160ce2b0d and
+lolapi-d41160ce2b0d. The service now has dedicated match, rank, champion,
+performance and mode image layouts, and a lower-cost list encode without
+changing the SBC endpoints, snapshots, or GroupGuard. The PR's comparison
+artifact contains actual synthetic PNGs and transport measurements. Formal
+publication uses the master-only V3 workflow. Device installation, actual
+provider permission to redistribute peer identities, and live load
+acceptance require separate evidence.
+
 ## SBC — service boundary and contract governance
 
 The canonical query route and legacy adapter share the verified BDU data path.
