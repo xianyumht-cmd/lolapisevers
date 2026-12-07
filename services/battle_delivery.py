@@ -136,6 +136,10 @@ def format_battle_time_text(payload: Mapping[str, Any]) -> str:
         lines.extend([f"最后对局：{relative}", f"{absolute}（北京时间）"])
     else:
         lines.append("最后对局：暂无有效记录")
+    if payload.get("view") == "time" and payload.get("source") == "cache":
+        sampled = format_last_game_activity(payload.get("data_updated_at_ms"))
+        if sampled:
+            lines.append(f"数据采集：{sampled}（短期缓存）")
     return "\n".join(lines)
 
 

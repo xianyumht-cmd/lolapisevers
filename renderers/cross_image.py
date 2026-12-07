@@ -573,8 +573,13 @@ def build_bdu_image_response(ctx: AppContext, payload: Dict[str, Any], text: str
                 urls.extend(_item_icon_url(item) for row in rows for item in row.get("items", []))
             # Existing bounded refresh queue only; never enable blocking mode
             # for a user-facing BDU product, even with an env override.
-            prefetch_image_urls(asset_cache, urls, max_assets=72 if view == "list" else 2,
-                                blocking_network=False)
+            try:
+                prefetch_image_urls(asset_cache, urls, max_assets=72 if view == "list" else 2,
+                                    blocking_network=False)
+            except Exception:
+                # Decorative cache failure cannot discard an already encoded
+                # valid business image.
+                logger.warning("bdu decorative refresh unavailable")
         return Response(content=encoded, media_type="image/png", headers={
             "X-Image-Bytes": str(len(encoded)), "X-Image-Cache": "miss",
             "X-Image-Assets": "local-only", "Cache-Control": "no-store",
