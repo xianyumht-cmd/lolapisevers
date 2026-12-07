@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import secrets
 import time
+import unicodedata
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping
 
@@ -13,30 +14,10 @@ from services.lol_static import REGION_CODE_NAMES, format_last_game_activity
 from utils.time_utils import format_duration
 
 
-# Business intent is separate from transport output (text/image/forward).
-# Keep this contract centralized; clients send the unmodified command tail.
 BATTLE_QUERY_VERSION = 1
-_BATTLE_VIEWS = {
-    "列表": "list", "详细列表": "list", "近期战绩": "list",
-    "排位": "ranked", "段位": "ranked",
-    "英雄": "champions", "英雄池": "champions", "常用英雄": "champions",
-    "表现": "performance", "贡献": "performance", "数据分析": "performance",
-    "模式": "modes", "时间": "time", "帮助": "help",
-}
-_BATTLE_MODES = {
-    "海克斯": "hextech", "海克斯乱斗": "hextech",
-    "单双排": "solo", "单双排位": "solo",
-    "灵活": "flex", "灵活组排": "flex",
-    "大乱斗": "aram", "极地大乱斗": "aram",
-    "竞技场": "arena", "斗魂竞技场": "arena",
-}
-_CN_INDEX = dict(zip(
-    ("一", "二", "三", "四", "五", "六", "七", "八", "九", "十",
-     "十一", "十二", "十三", "十四", "十五"), range(1, 16)
-))
-_MATCH_INDEX_RE = re.compile(r"第([0-9]{1,2}|[一二三四五六七八九十]{1,3})场\Z")
-_REGION_ALIASES = {**{code.lower(): code for code in REGION_CODE_NAMES},
-                   **{name: code for code, name in REGION_CODE_NAMES.items()}}
+BATTLE_VIEWS = ("overview", "list", "match", "ranked", "champions", "performance", "modes", "time")
+BATTLE_MODES = ("hextech", "solo", "flex", "aram", "arena")
+MODE_FILTER_VIEWS = ("overview", "list", "match", "champions", "performance")
 
 
 @dataclass(frozen=True)
@@ -47,62 +28,88 @@ class BattleQueryIntent:
     match_index: int | None = None
 
 
-def parse_battle_query_tail(tail: Any, *, region: str = "") -> BattleQueryIntent:
-    """Parse at most one mode and one view; reject ambiguous or unknown tokens.
-
-    Legacy callers without query_tail retain their explicit region parameter.
-    The new tail may start with a known region code or localized region name.
-    No user text is treated as an upstream region by default.
-    """
-    if not isinstance(tail, str) or len(tail) > 128:
-        raise ValueError("战绩查询后缀格式错误")
-    if any(ord(char) < 32 or ord(char) == 127 for char in tail):
-        raise ValueError("战绩查询后缀格式错误")
-    tokens = tail.strip().split()
-    explicit = str(region or "").strip()
-    if tokens and tokens[0].lower() in _REGION_ALIASES:
-        selected = _REGION_ALIASES[tokens.pop(0).lower()]
-        if explicit and _REGION_ALIASES.get(explicit.lower(), explicit) != selected:
-            raise ValueError("大区参数冲突")
-        explicit = selected
-    mode = ""
-    view = "overview"
-    index = None
-    for token in tokens:
-        if token in _BATTLE_MODES:
-            if mode:
-                raise ValueError("只能指定一个游戏模式")
-            mode = _BATTLE_MODES[token]
-            continue
-        matched = _MATCH_INDEX_RE.fullmatch(token)
-        if matched or re.fullmatch(r"[0-9]{1,2}", token):
-            number = matched.group(1) if matched else token
-            if view != "overview":
-                raise ValueError("只能指定一种战绩查询内容")
-            index = int(number) if number.isascii() and number.isdigit() else _CN_INDEX.get(number)
-            if index is None or not 1 <= index <= 15:
-                raise ValueError("对局序号必须为1至15")
-            view = "match"
-            continue
-        candidate = _BATTLE_VIEWS.get(token)
-        if not candidate:
-            raise ValueError("不支持的战绩查询后缀，请使用查战绩 帮助")
-        if view != "overview":
-            raise ValueError("只能指定一种战绩查询内容")
-        view = candidate
-    if mode and view not in {"overview", "list", "match", "champions", "performance"}:
-        raise ValueError("该查询内容不支持模式组合")
-    return BattleQueryIntent(region=explicit, view=view, mode=mode, match_index=index)
+def canonical_battle_intent(parameters: Mapping[str, Any]) -> tuple[str, BattleQueryIntent]:
+    name = parameters.get("name")
+    if not isinstance(name, str) or len(name) > 128 or name.count("#") != 1 or not all(
+        part.strip() for part in name.split("#")
+    ) or any(unicodedata.category(ch) in {"Cc", "Cs"} for ch in name):
+        raise ValueError("name must be a player identifier of the form name#tag")
+    region = parameters.get("region", "")
+    view = parameters.get("view", "overview")
+    mode = parameters.get("mode", "")
+    index = parameters.get("match_index")
+    token = parameters.get("battle_context")
+    if "region" in parameters and (not isinstance(region, str) or region not in REGION_CODE_NAMES):
+        raise ValueError("unsupported battle region")
+    if view not in BATTLE_VIEWS:
+        raise ValueError("unsupported battle view")
+    if "mode" in parameters and (mode not in BATTLE_MODES or view not in MODE_FILTER_VIEWS):
+        raise ValueError("unsupported battle mode or view combination")
+    if view == "match":
+        if type(index) is not int or not 1 <= index <= 15:
+            raise ValueError("match_index must be an integer from 1 to 15")
+        if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32}", token):
+            raise ValueError("match requires a valid list context")
+    elif {"match_index", "battle_context"} & parameters.keys():
+        raise ValueError("match_index and battle_context require the match view")
+    return name.strip(), BattleQueryIntent(region, view, mode, index)
 
 
-def battle_help_text() -> str:
-    return (
-        "战绩查询用法\n"
-        "查战绩 玩家ID#TAG [大区] [模式] [内容]\n"
-        "内容：列表 / 第N场 / 排位 / 英雄 / 表现 / 模式 / 时间 / 帮助\n"
-        "模式：海克斯 / 单双排 / 灵活 / 大乱斗 / 竞技场\n"
-        "示例：查战绩 张三#12345 海克斯 表现"
-    )
+def battle_image_annotations(value: Any) -> tuple[str, ...]:
+    """Validate the optional, plain-text image footer before querying data."""
+    if not isinstance(value, dict) or set(value) != {"lines"}:
+        raise ValueError("annotations must contain only lines")
+    lines = value["lines"]
+    if not isinstance(lines, list) or not 1 <= len(lines) <= 6:
+        raise ValueError("annotations require one to six lines")
+    result = []
+    for line in lines:
+        if not isinstance(line, str) or not 1 <= len(line) <= 40 or any(
+            unicodedata.category(ch).startswith("C") or unicodedata.category(ch) in {"Zl", "Zp"}
+            for ch in line
+        ):
+            raise ValueError("each annotation line must contain at most 40 printable characters")
+        line = unicodedata.normalize("NFC", line).strip()
+        if not line or len(line) > 40:
+            raise ValueError("each annotation line must contain 1 to 40 characters after normalization")
+        result.append(line)
+    return tuple(result)
+
+
+def battle_structured_result(payload: Mapping[str, Any]) -> Dict[str, Any]:
+    """Project the verified BDU model without returning provider payloads or routing identifiers."""
+    view = payload["view"]
+    result = {
+        "view": view,
+        "mode": payload.get("view_mode") or None,
+        "last_game_time_ms": payload.get("last_game_time_ms"),
+        "data_updated_at_ms": payload.get("data_updated_at_ms"),
+    }
+    if view == "time":
+        return result
+    result["history_available"] = payload.get("history_available") is not False
+    match = payload.get("view_match")
+    if view == "match" and isinstance(match, dict):
+        result["match_index"] = payload["view_match_index"]
+        result["match"] = {k: v for k, v in match.items() if k not in {"platform_id", "match_id"}}
+    elif view == "list":
+        result["matches"] = [
+            {k: v for k, v in row.items() if k not in {"platform_id", "match_id", "participants"}}
+            for row in payload["view_rows"]
+        ]
+    else:
+        columns = {
+            "overview": ("summary", "ranked", "modes"),
+            "ranked": ("ranked",),
+            "champions": ("champions",),
+            "performance": ("summary", "modes"),
+            "modes": ("modes",),
+        }
+        result.update({key: payload["view_" + key] for key in columns[view]})
+        if not result["history_available"] and "summary" in result:
+            result["summary"] = None
+            result["modes"] = None
+    return result
 
 
 def _text(value: Any, fallback: str = "-") -> str:
@@ -332,13 +339,11 @@ def format_battle_view_text(payload: Mapping[str, Any]) -> str:
         else:
             lines.append("近期详细战绩暂不可用" if payload.get("history_available") is False else "暂无可用近期对局")
         lines.append(_text(payload.get("view_summary_text")))
-        lines.append("更多：列表 / 第N场 / 排位 / 英雄 / 表现 / 模式 / 时间 / 帮助")
     elif view == "list":
         lines.append(f"近期战绩 · {count}场（最新在前）")
         for i, row in enumerate(rows, 1):
             lines.append(f"#{i:02d} {_result(row)}｜{row['champion']}｜{_kda(row)}｜{row['queue']}")
             lines.append(f"    {row['game_time'] or '时间未知'} · {format_duration(row.get('duration'))} · 伤害 {_number(row.get('damage'))}")
-        lines.append("可用 第N场 查询当前列表的指定记录（5分钟内）")
     elif view == "ranked":
         ranks = payload.get("view_ranked") or []
         for rank in ranks:
@@ -380,9 +385,10 @@ def format_battle_view_text(payload: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def battle_meta(payload: Mapping[str, Any], *, delivery_fallback: str = "") -> Dict[str, Any]:
-    rows = payload.get("recent_matches") if isinstance(payload.get("recent_matches"), list) else []
+def battle_meta(payload: Mapping[str, Any], *, delivery_fallback: str = "", canonical: bool = False) -> Dict[str, Any]:
+    rows = payload.get("view_rows" if canonical else "recent_matches")
     return {
+        **({"mode": payload.get("view_mode") or None} if canonical else {}),
         **({"battle_query_version": BATTLE_QUERY_VERSION} if payload.get("battle_query_version") == BATTLE_QUERY_VERSION else {}),
         **({"battle_context": payload["battle_context"]} if isinstance(payload.get("battle_context"), str) else {}),
         **({"view": payload["view"]} if isinstance(payload.get("view"), str) else {}),
@@ -390,7 +396,7 @@ def battle_meta(payload: Mapping[str, Any], *, delivery_fallback: str = "") -> D
         "stale": bool(payload.get("is_stale") or str(payload.get("source") or "") == "snapshot"),
         "updated_at": str(payload.get("snapshot_updated_at") or ""),
         "cache_expires_in": int(payload.get("cache_expires_in") or 0),
-        "count": len(rows),
+        "count": len(rows) if isinstance(rows, list) else 0,
         "player": {
             "name": str(payload.get("name") or ""),
             "region": str(payload.get("region") or ""),

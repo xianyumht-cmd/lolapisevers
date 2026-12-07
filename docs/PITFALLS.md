@@ -221,3 +221,10 @@ The embedded V3 deployment script explicitly backs up the complete data director
   data. Separate live delivery from historical storage/reuse; do not broaden
   snapshot eligibility as an incidental compatibility fix. CI success is
   evidence of test execution, not proof of a correct product contract.
+
+## SBC — valid transport with the wrong business result
+
+A released query route may ignore fields it predates. Use the versioned route
+and verify returned view and mode. An ordinary overview may use the released
+route after verified route absence. A player-not-found response, an upstream
+refusal, a timeout or a rendering failure does not establish route absence.

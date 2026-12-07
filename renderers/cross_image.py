@@ -396,10 +396,26 @@ def _bdu_local_icon(ctx: AppContext, image: Any, url: str, x: int, y: int, size:
         return False
 
 
-def _bdu_overview(ctx: AppContext, payload: Dict[str, Any]) -> bytes:
+def _bdu_annotation_height(lines: tuple[str, ...]) -> int:
+    return 24 * len(lines) + 16 if lines else 0
+
+
+def _draw_bdu_annotations(draw: Any, width: int, y: int, lines: tuple[str, ...]) -> None:
+    if not lines:
+        return
+    height = _bdu_annotation_height(lines)
+    draw.rounded_rectangle((22, y, width - 22, y + height - 4), radius=10, fill=_BDU_PANEL)
+    font = load_image_font(16)
+    for index, line in enumerate(lines):
+        draw.text((38, y + 6 + 24 * index), fit_text(draw, line, font, width - 76),
+                  font=font, fill=_BDU_TEXT)
+
+
+def _bdu_overview(ctx: AppContext, payload: Dict[str, Any], annotations: tuple[str, ...]) -> bytes:
     from PIL import Image, ImageDraw
 
-    width, height = 820, 794
+    extra = _bdu_annotation_height(annotations)
+    width, height = 820, 794 + extra
     image = Image.new("RGB", (width, height), _BDU_BG)
     draw = ImageDraw.Draw(image)
     fonts = {n: load_image_font(n, bold=n in (27, 36, 42)) for n in (14, 16, 18, 20, 22, 27, 36, 42)}
@@ -492,19 +508,19 @@ def _bdu_overview(ctx: AppContext, payload: Dict[str, Any]) -> bytes:
     text(22, 701, payload.get("view_summary_text") or "", 18, _BDU_ACCENT, 775)
     if payload.get("is_stale"):
         text(22, 727, "历史记录采集：" + str(payload.get("snapshot_updated_at") or "未知"), 14, _BDU_MUTED, 775)
-    else:
-        text(22, 727, "更多：列表 / 第N场 / 排位 / 英雄 / 表现 / 模式 / 时间", 16, _BDU_MUTED, 775)
-    draw.line((22, 751, 798, 751), fill=(42, 57, 78))
-    text(22, 763, image_footer_left(), 14, _BDU_MUTED, 370)
-    text(430, 763, image_footer_right(), 14, _BDU_MUTED, 368)
-    return encode_png_limited(image, max_bytes=80 * 1024)
+    _draw_bdu_annotations(draw, width, 750, annotations)
+    draw.line((22, 751 + extra, 798, 751 + extra), fill=(42, 57, 78))
+    text(22, 763 + extra, image_footer_left(), 14, _BDU_MUTED, 370)
+    text(430, 763 + extra, image_footer_right(), 14, _BDU_MUTED, 368)
+    return encode_png_limited(image, max_bytes=(100 if annotations else 80) * 1024)
 
 
-def _bdu_list(ctx: AppContext, payload: Dict[str, Any]) -> bytes:
+def _bdu_list(ctx: AppContext, payload: Dict[str, Any], annotations: tuple[str, ...]) -> bytes:
     from PIL import Image, ImageDraw
     rows = (payload.get("view_rows") or [])[:15]
     width, outer, row_h = 960, 22, 88
-    height = 132 + max(1, len(rows)) * row_h + 60
+    rows_end = 132 + max(1, len(rows)) * row_h
+    height = rows_end + 60 + _bdu_annotation_height(annotations)
     image = Image.new("RGB", (width, height), _BDU_BG)
     draw = ImageDraw.Draw(image)
     title, main, small, tiny = (load_image_font(29, bold=True), load_image_font(20),
@@ -513,7 +529,7 @@ def _bdu_list(ctx: AppContext, payload: Dict[str, Any]) -> bytes:
         draw.text((x, y), fit_text(draw, value, font, max_width), font=font, fill=color)
     text(outer, 18, f"{payload.get('name')} · 战绩列表", title)
     text(outer, 57, f"{battle_source_label(payload)} · {len(rows)}场 · 最新在前", main, _BDU_MUTED)
-    text(outer, 85, "记录时间：北京时间；输入 第N场 查询当前列表（5分钟内）", small, _BDU_MUTED)
+    text(outer, 85, "记录时间：北京时间", small, _BDU_MUTED)
     if payload.get("is_stale"):
         text(outer, 105, "历史记录采集：" + str(payload.get("snapshot_updated_at") or "未知"), small, _BDU_MUTED)
     for i, row in enumerate(rows, 1):
@@ -540,19 +556,21 @@ def _bdu_list(ctx: AppContext, payload: Dict[str, Any]) -> bytes:
         text(744, y + 41, format_duration(row.get("duration")), small, _BDU_TEXT, 190)
     if not rows:
         text(outer, 144, "当前范围暂无有效对局", main)
+    _draw_bdu_annotations(draw, width, rows_end + 7, annotations)
     text(outer, height - 39, image_footer_left(), small, _BDU_MUTED, 440)
     return encode_png_limited(image, max_bytes=450 * 1024)
 
 
 @measured("render", image=True)
-def build_bdu_image_response(ctx: AppContext, payload: Dict[str, Any], text: str) -> Response:
+def build_bdu_image_response(ctx: AppContext, payload: Dict[str, Any], text: str,
+                             annotations: tuple[str, ...] = ()) -> Response:
     try:
         view = payload.get("view")
         if view == "overview":
-            encoded = _bdu_overview(ctx, payload)
+            encoded = _bdu_overview(ctx, payload, annotations)
             budget = 100 * 1024
         elif view == "list":
-            encoded = _bdu_list(ctx, payload)
+            encoded = _bdu_list(ctx, payload, annotations)
             budget = 450 * 1024
         else:
             # The shared text card has a bounded line count and no external

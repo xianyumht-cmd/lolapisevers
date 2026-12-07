@@ -115,3 +115,20 @@ match details use the shared image/text projection. Last activity is the
 observed lastGameDate in Beijing time, not presence. Arena placement is not
 converted to an ordinary win/loss. Statistics are derived from validated
 matches; unverified upstream aggregate denominators are not assumed.
+
+## SBC service ownership
+
+GET /api/v1/query/capabilities describes the canonical lol-query.v1 contract.
+POST /api/v1/query accepts stable feature IDs and typed parameters. The
+GroupGuard query/report endpoints keep their released compatibility contracts.
+The legacy query adapter translates prior battle tails into a BattleQueryIntent.
+Canonical battle requests build the same intent from typed region, mode, view
+and match selection fields. Both share upstream execution, identity validation,
+data cache, singleflight, snapshot and analytical projection.
+
+Overview and list images can render bounded plain-text consumer annotations in
+a footer after business and freshness information. The business payload, cache
+and snapshot carry no annotations. The service renders generic images and
+text and returns structured battle data. Consumer commands, help and transport
+remain in the consumer. The GroupGuard architecture document records the
+cross-repository responsibility matrix.

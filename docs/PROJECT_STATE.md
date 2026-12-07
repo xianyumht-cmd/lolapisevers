@@ -1,5 +1,12 @@
 # Project state
 
+## SBC — service boundary and contract governance
+
+The canonical query route and legacy adapter share the verified BDU data path.
+GroupGuard translates its command registry and supplies optional image guidance.
+See the delivery contract and SBC runbook for mixed versions and release gates.
+The published V3 build and the owner's installed build require separate evidence.
+
 ## BDU — 2026-12-07, release and compatibility correction (Issue #131)
 
 PR #132 merged at e40bef75ec0260a283993479a26b166d949605f1. Formal V3
@@ -23,8 +30,7 @@ Actual upstream refusal, identity checks, anonymous peer projection, and
 existing historical snapshot admission/retention boundaries remain intact.
 No GroupGuard changes or new protocol/configuration. Provider enum semantics
 and permission to redistribute data remain unverified by live evidence;
-use only authorized fixtures for acceptance. Correction release is pending
-exact-head CI and V3 publication at this checkpoint.
+use only authorized fixtures for acceptance. The correction is published as lolapi-8b1d29aadb67 (master run 47781521023).
 
 ## 2026-12-04 — LolBan 登录提示造成 HTTP 503
 

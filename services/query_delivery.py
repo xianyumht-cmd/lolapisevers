@@ -259,9 +259,10 @@ def success_envelope(
     meta: Optional[Mapping[str, Any]] = None,
     client_request_id: str = "",
     server_request_id: str = "",
+    protocol: str = DELIVERY_PROTOCOL,
 ) -> Dict[str, Any]:
     return {
-        "protocol": DELIVERY_PROTOCOL,
+        "protocol": protocol,
         "ok": True,
         "feature": str(feature),
         "request_id": server_request_id or request_id(),
@@ -282,10 +283,11 @@ def error_envelope(
     retry_after_seconds: int = 0,
     client_request_id: str = "",
     server_request_id: str = "",
+    protocol: str = DELIVERY_PROTOCOL,
 ) -> Dict[str, Any]:
     message = str(user_message or "请求失败，请稍后再试").strip()[:500]
     return {
-        "protocol": DELIVERY_PROTOCOL,
+        "protocol": protocol,
         "ok": False,
         "feature": str(feature or "unknown"),
         "request_id": server_request_id or request_id(),

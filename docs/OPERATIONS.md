@@ -214,3 +214,17 @@ The original ProgramData update-state.json and github-release-token.txt remain i
 - Verify real cold/warm query and end-to-end P95, image bytes, snapshot writes
   and fallback under network failure, plus exact commit/build identity. No
   new secrets/configuration, no bulk delete or production restart in this PR.
+
+## SBC coordinated upgrade
+
+1. Verify the V3 Release built from master. Check the ZIP, metadata,
+   embedded manifest, build identity and Windows runner evidence.
+2. In lolapisevers WebUI /system, choose **检查更新**, then **一键升级**.
+   Verify the expected installed build, /api/v1/query/capabilities and an
+   authorized legacy and canonical battle request.
+3. In GroupGuard WebUI check for an update from the successful main push
+   artifact. Verify the installed build and run GroupGuard command acceptance.
+   The existing plugins Release distributes the OneBot package separately.
+4. Updater-capable service installations can skip intermediate releases if the
+   target is a verified forward descendant. A pre-updater installation uses
+   the existing verified V3 bootstrap. SBC requires no config or data migration.
