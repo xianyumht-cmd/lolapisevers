@@ -228,3 +228,13 @@ A released query route may ignore fields it predates. Use the versioned route
 and verify returned view and mode. An ordinary overview may use the released
 route after verified route absence. A player-not-found response, an upstream
 refusal, a timeout or a rendering failure does not establish route absence.
+
+## BDU-VQ — measure palette cost and treat unavailable data distinctly
+
+Smaller images can still be slower. On the dense 15-match fixture, adaptive
+quantization saved bytes but added render latency. Benchmark the palette
+pass separately from acquisition and compare the JSON response as well as
+PNG size. The fast octree pass met the list budget on the same fixture.
+Maintain readable text and acceptable icon colors when changing quantization.
+Treat an empty item slot, unknown metadata, missing metrics, and zero as
+separate cases. Do not apply a two-team layout to Arena.

@@ -297,6 +297,7 @@ def select_battle_view(payload: Mapping[str, Any], intent: BattleQueryIntent,
         if match is None:
             raise ValueError("该场对局已不在当前记录中，请重新查询战绩列表")
         result["view_match"] = match
+        result["view_match_player"] = name
         result["view_match_index"] = intent.match_index
     elif intent.view == "champions":
         groups = {}

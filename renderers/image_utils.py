@@ -367,6 +367,7 @@ def encode_png_limited(
     max_bytes: Optional[int] = None,
     max_width: Optional[int] = None,
     max_height: Optional[int] = None,
+    prefer_palette: bool = False,
 ) -> bytes:
     from PIL import Image
 
@@ -375,7 +376,7 @@ def encode_png_limited(
     width_limit = max_width or limits["max_width"]
     height_limit = max_height or limits["max_height"]
 
-    working = image.convert("RGB")
+    working = image if image.mode == "RGB" else image.convert("RGB")
     scale = min(1.0, width_limit / max(working.width, 1), height_limit / max(working.height, 1))
     if scale < 1.0:
         working = working.resize(
@@ -396,13 +397,6 @@ def encode_png_limited(
         )
         return buffer.getvalue()
 
-    # The online path favors a small number of fast encodes. The old level-9
-    # optimized encoder repeatedly tried many palettes/resizes, saving bandwidth
-    # at the cost of request CPU time.
-    best = save_png(working)
-    if len(best) <= target_bytes:
-        return best
-
     palette_adaptive = getattr(getattr(Image, "Palette", Image), "ADAPTIVE", 1)
     dither_none = getattr(getattr(Image, "Dither", Image), "NONE", 0)
 
@@ -415,6 +409,19 @@ def encode_png_limited(
         )
         return save_png(palette_image)
 
+    # Flat tables benefit from trying the existing adaptive palette first.
+    # Keep the RGB-first policy for callers that favor color fidelity.
+    first_palette = (
+        save_png(working.quantize(colors=192, method=Image.Quantize.FASTOCTREE, dither=dither_none))
+        if prefer_palette else None
+    )
+    if first_palette is not None and len(first_palette) <= target_bytes:
+        return first_palette
+    best = save_png(working)
+    if len(best) <= target_bytes:
+        return best
+    if first_palette is not None and len(first_palette) < len(best):
+        best = first_palette
     for colors in (192, 128):
         encoded = try_palette(working, colors)
         if len(encoded) < len(best):

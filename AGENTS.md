@@ -169,3 +169,8 @@ Treat configuration behavior as one cross-surface contract. Runtime logic and th
 - Canonical queries use typed business parameters and discoverable capability IDs. Translate released GroupGuard aliases and command tails at the compatibility boundary. Both routes must call the same business implementation.
 - Review both repositories for compatibility when the wire contract changes. Verify old consumer/new service, new consumer/old service, coordinated clients and generic consumption before releasing the service first.
 - Keep consumer presentation text bounded and separate from business-data identity and persistence. Include presentation identity if rendered output is ever cached.
+
+## 14. Battle rendering efficiency
+
+- Visualization changes must improve how users read verified results while keeping image dimensions, encoded and delivery sizes, latency, and upstream dependencies bounded. Benchmark representative before/after renders and inspect the actual artifacts.
+- Use local metadata and assets with readable fallbacks. A returned peer identity field is not permission to redistribute it. Only an authorized, documented provider projection can expand displayed identities.

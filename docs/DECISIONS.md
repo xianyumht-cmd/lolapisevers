@@ -259,3 +259,28 @@ interpret new business parameters as an ordinary battle query. Keep the
 published GroupGuard path and its v1 acknowledgement. The two routes share
 one verified business execution. Discovery makes no upstream requests.
 Consumer annotations remain bounded and request-local in battle images.
+
+## 2026-12-07 — BDU-VQ uses compact dedicated PNG tables
+
+Use the validated BDU model for dedicated match, rank, champion, performance,
+and mode renderers. Use the same layout for filtered projections and preserve
+the optimized overview and list. Prefer an inexpensive indexed PNG pass for
+flat cards and dense lists after comparing dimensions, encoded size, payload
+size and latency. Keep existing delivery fallback and captions on a render
+failure. A business query remains successful when its preferred image cannot
+be produced and an allowed text/forward result is available.
+
+For match detail use the verified queried Riot ID, existing local item and
+champion icons, and locally available verified item, spell, and rune names.
+Empty slots, missing values and unknown assets have distinct readable
+fallbacks. New views make no blocking or background asset requests. The
+existing overview/list refresh budget remains in place.
+
+The SO1 adapters resolve the queried player through the existing server and
+profile responses. Match history may contain peer riotIdGameName and
+riotIdTagline-like fields, but the repository has no documented provider
+contract granting redistribution of those names to requesting applications.
+Peer identity-like fields remain outside the shared projection and snapshots.
+The match image retains those rows with champion, observed team, and verified
+metrics. A profile's undocumented visibility value is neither a live-query
+denial condition nor a grant to expose peer identities.
