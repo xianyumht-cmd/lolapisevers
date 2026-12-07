@@ -146,9 +146,9 @@ class GroupGuardBattleDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["delivery"]["segments"][0]["type"], "text")
         self.assertIn("时间", body["delivery"]["segments"][0]["text"])
 
-    async def test_bdu_unfinished_and_unknown_suffix_never_fall_through(self):
+    async def test_bdu_invalid_context_and_unknown_suffix_never_fall_through(self):
         with patch("routers.groupguard_delivery.query_cross", new=AsyncMock()) as query:
-            for tail in ("海克斯 表现", "不存在的后缀"):
+            for tail in ("第3场", "不存在的后缀"):
                 response = await groupguard_query(request_with_ctx(), {
                     "feature": "battle",
                     "parameters": {"name": "测试玩家#12345", "query_tail": tail},

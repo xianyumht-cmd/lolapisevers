@@ -16,8 +16,9 @@ from services.service_quality import bind_request, mark_result, mark_delivery, m
 from services.api_parser_center import LolBanQueryError
 from services.aram_augments_service import query_aram_augments
 from services.battle_delivery import (
-    BATTLE_QUERY_VERSION, battle_help_text, battle_meta,
-    format_battle_text, format_battle_time_text, parse_battle_query_tail,
+    BATTLE_QUERY_VERSION, BattleQueryIntent, battle_help_text, battle_meta,
+    format_battle_text, format_battle_time_text, format_battle_view_text,
+    parse_battle_query_tail, resolve_battle_context, select_battle_view,
 )
 from services.contact_risk_report_delivery import (
     contact_risk_report_meta,
@@ -305,6 +306,7 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
                 region = intent.region or None
             if intent is not None and intent.view == "help":
                 payload = {"source": "local", "battle_query_version": BATTLE_QUERY_VERSION}
+                payload["view"] = "help"
                 text = battle_help_text()
                 preferred = "text"
             else:
@@ -319,23 +321,34 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
                 if intent is not None and intent.view == "time":
                     payload = await query_cross_time(ctx, name=name, region=region)
                     payload = {**payload, "battle_query_version": BATTLE_QUERY_VERSION}
+                    payload["view"] = "time"
                     text = format_battle_time_text(payload)
                     preferred = "text"
-                elif intent is not None and (intent.view != "overview" or intent.mode):
-                    # Draft foundation: never turn a recognized but unfinished
-                    # suffix into an unrelated ordinary query.
-                    return _json_error(
-                        feature=feature, status_code=400,
-                        message="该战绩查询内容尚未启用",
-                        client_request_id=client_request_id, server_request_id=server_request_id,
-                    )
                 else:
+                    intent = intent or BattleQueryIntent(region=region or "")
+                    match_key = None
+                    if intent.view == "match":
+                        try:
+                            match_key = resolve_battle_context(parameters.get("battle_context"),
+                                                               name, region or "", intent.mode, intent.match_index)
+                        except ValueError as exc:
+                            return _json_error(
+                                feature=feature, status_code=400, message=str(exc),
+                                client_request_id=client_request_id, server_request_id=server_request_id,
+                            )
                     payload = await query_cross(
                         ctx, name=name, region=region, output_format="pretty",
                     )
-                    if has_tail:
-                        payload = {**payload, "battle_query_version": BATTLE_QUERY_VERSION}
-                    text = format_battle_text(payload)
+                    # The legacy direct endpoint keeps its old ten-row projection.
+                    # Group delivery consumes the versioned model.
+                    if isinstance(payload.get("battle_v2"), dict):
+                        payload = select_battle_view(payload, intent, name=name, region=region or "",
+                                                     match_key=match_key)
+                        text = format_battle_view_text(payload)
+                    elif intent.view == "overview" and not intent.mode and not has_tail:
+                        text = format_battle_text(payload)
+                    else:
+                        raise ValueError("战绩数据版本不兼容，请稍后重新查询")
         else:
             hero = str(parameters.get("hero") or "").strip()
             if not hero:
