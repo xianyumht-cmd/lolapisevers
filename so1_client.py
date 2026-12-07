@@ -13,6 +13,10 @@ class So1ClientError(Exception):
     pass
 
 
+class So1TransientError(So1ClientError):
+    """A narrowly identified transport failure, never an access refusal."""
+
+
 LEGACY_BASIC_URL = "https://ww1.lolso1.com/game-lol/customize-summoner-basic-by-name-region"
 LEGACY_RANKED_URL = "https://ww1.lolso1.com/game-lol/origin-summoner-ranked-stats"
 LEGACY_HISTORY_URL = "https://ww1.lolso1.com/game-lol/customize-normal-match-history-simplified"

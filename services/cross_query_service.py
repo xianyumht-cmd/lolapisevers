@@ -1,6 +1,10 @@
+import asyncio
+import hashlib
 import logging
 import time
+import unicodedata
 from copy import deepcopy
+from cache import TTLCache
 from typing import Any, Dict, List, Optional
 
 from core.context import AppContext
@@ -8,8 +12,8 @@ from services.service_quality import measured, span
 from services.cross_formatter import (
     BattleAccessError, BattleIdentityError, build_cross_pretty, validate_public_profile,
 )
-from services.cross_snapshot_service import upsert_cross_snapshot
-from services.lol_static import format_last_game_activity, last_game_timestamp_ms, resolve_region_display
+from services.cross_snapshot_service import get_cross_snapshot, upsert_cross_snapshot
+from services.lol_static import REGION_CODE_NAMES, format_last_game_activity, last_game_timestamp_ms, resolve_region_display
 from so1_client import So1ClientError
 
 logger = logging.getLogger("LOLDataSystem")
@@ -41,110 +45,271 @@ def consume_cross_raw(raw_payload: Dict[str, Any]) -> Dict[str, Any]:
             rank = data_obj
         elif "/customize-normal-match-history-simplified" in url and success:
             history = data_obj
-    return {"basic": basic, "rank": rank, "history": history, "errors": errors}
+    recoverable = any(
+        "/customize-normal-match-history-simplified" in url
+        and isinstance(payload, dict) and payload.get("success") is False
+        and payload.get("recoverable_history_failure") is True
+        for url, payload in raw_payload.items()
+    )
+    return {"basic": basic, "rank": rank, "history": history, "errors": errors,
+            "recoverable_history_failure": recoverable}
+
+
+class BattleBusyError(RuntimeError):
+    status_code = 429
+    detail = "战绩查询繁忙，请稍后再试"
+
+    def __init__(self) -> None:
+        super().__init__(self.detail)
+
+
+class _BattleState:
+    def __init__(self) -> None:
+        self.data = TTLCache(ttl_seconds=60, max_size=128)
+        self.activity = TTLCache(ttl_seconds=30, max_size=128)
+        self.revoked = TTLCache(ttl_seconds=120, max_size=512)
+        self.inflight: Dict[str, asyncio.Task] = {}
+        self.writes: set[asyncio.Task] = set()
+
+
+def _state(ctx: AppContext) -> _BattleState:
+    state = getattr(ctx, "_battle_state", None)
+    if state is None:
+        state = _BattleState()
+        ctx._battle_state = state
+    return state
+
+
+def _canonical_name(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _canonical_region(region: Optional[str]) -> str:
+    value = str(region or "").strip()
+    for code, name in REGION_CODE_NAMES.items():
+        if value.casefold() == code.casefold() or value == name:
+            return code
+    return value
 
 
 def _validate_request_name(name: str) -> None:
-    if name.count("#") != 1 or not all(part.strip() for part in name.split("#", 1)):
+    if (name.count("#") != 1 or len(name) > 128
+            or not all(part.strip() for part in name.split("#", 1))):
         raise BattleIdentityError()
+
+
+def _cache_key(name: str, region: str) -> str:
+    return _canonical_name(name) + "|" + (region or "AUTO")
+
+
+def _mark_revoked(state: _BattleState, name: str) -> None:
+    state.revoked.set(_canonical_name(name), time.monotonic())
+
+
+def _check_fresh_authorization(state: _BattleState, name: str, started: float) -> None:
+    revoked = state.revoked.get(_canonical_name(name))
+    if type(revoked) in (int, float) and revoked >= started:
+        raise BattleAccessError()
+
+
+def _cached(state: _BattleState, cache: TTLCache, key: str, name: str) -> Optional[Dict[str, Any]]:
+    entry, ttl = cache.get_with_remaining_ttl(key)
+    if not isinstance(entry, tuple) or len(entry) != 2:
+        return None
+    started, payload = entry
+    if not isinstance(payload, dict) or not payload.get("identity_verified"):
+        return None
+    try:
+        _check_fresh_authorization(state, name, started)
+    except BattleAccessError:
+        return None
+    return {**payload, "source": "cache", "cache_origin": "live", "cache_expires_in": ttl}
+
+
+async def _singleflight(state: _BattleState, key: str, factory) -> Dict[str, Any]:
+    task = state.inflight.get(key)
+    if task is None:
+        if len(state.inflight) >= 64:
+            raise BattleBusyError()
+        task = asyncio.create_task(factory())
+        state.inflight[key] = task
+
+        def finished(done):
+            if state.inflight.get(key) is done:
+                state.inflight.pop(key, None)
+            if not done.cancelled():
+                done.exception()  # Consume a failure even if all waiters cancelled.
+
+        task.add_done_callback(finished)
+    return dict(await asyncio.shield(task))
+
+
+def _identity_binding(basic: Dict[str, Any]) -> str:
+    # Internal binding only, never used as a public identifier or metric label.
+    return hashlib.sha256(
+        (basic["_resolved_server_id"] + "\0" + basic["puuid"]).encode("utf-8")
+    ).hexdigest()
+
+
+def _queue_snapshot(ctx: AppContext, state: _BattleState, *, name: str,
+                    region: str, payload: Dict[str, Any], binding: str) -> None:
+    if len(state.writes) >= 8:
+        logger.warning("battle snapshot admission busy")
+        return
+
+    async def save():
+        try:
+            db = await asyncio.to_thread(ctx.ensure_db)
+            if db is not None:
+                await upsert_cross_snapshot(
+                    db, query_name=name, region=region or "AUTO", display_name=name,
+                    payload_pretty={**payload, "snapshot_identity_binding": binding},
+                    payload_raw=None,
+                )
+        except Exception:
+            logger.warning("battle snapshot write unavailable")
+
+    task = asyncio.create_task(save())
+    state.writes.add(task)
+    task.add_done_callback(state.writes.discard)
+
+
+def _activity_payload(name: str, region: str, basic: Dict[str, Any]) -> Dict[str, Any]:
+    stamp = last_game_timestamp_ms(basic)
+    return {
+        "name": name, "region": resolve_region_display(region or basic["_resolved_server_id"], basic, []),
+        "last_online_time": format_last_game_activity(stamp),
+        "last_game_time_ms": stamp, "data_updated_at_ms": int(time.time() * 1000),
+        "source": "live", "is_stale": False, "history_available": False,
+        "identity_verified": True, "raw_ok": True, "cache_expires_in": 30,
+    }
 
 
 @measured("query_data")
 async def query_cross_time(ctx: AppContext, *, name: str, region: Optional[str]) -> Dict[str, Any]:
-    """Only return an activity timestamp from a currently verified public profile."""
     _validate_request_name(name)
-    region_str = region.strip() if region else ""
-    profile_query = getattr(ctx.so1_client, "query_profile", None)
-    try:
-        if callable(profile_query):
-            basic = await profile_query(name, region_name=region_str or None)
-        else:
-            raw = await ctx.so1_client.query_summoner(name, region_name=region_str or None)
-            basic = consume_cross_raw(raw)["basic"]
-        basic = validate_public_profile(name, region_str, basic)
-    except (BattleAccessError, BattleIdentityError, So1ClientError):
-        ctx.cross_cache.set(f"cross:verified-v2:{name}:{region_str or 'AUTO'}", None)
-        raise
-    stamp = last_game_timestamp_ms(basic)
-    return {
-        "name": name,
-        "region": resolve_region_display(region_str or basic["_resolved_server_id"], basic, []),
-        "last_online_time": format_last_game_activity(stamp),
-        "last_game_time_ms": stamp,
-        "data_updated_at_ms": int(time.time() * 1000),
-        "source": "live",
-        "is_stale": False,
-        "history_available": False,
-        "raw_ok": True,
-        "cache_expires_in": 0,
-    }
+    region_str = _canonical_region(region)
+    state = _state(ctx)
+    key = _cache_key(name, region_str)
+    for cache in (state.data, state.activity):
+        cached = _cached(state, cache, key, name)
+        if cached is not None:
+            return {k: cached[k] for k in ("name", "region", "last_online_time", "last_game_time_ms",
+                                          "data_updated_at_ms", "source", "is_stale",
+                                          "identity_verified", "raw_ok", "cache_expires_in")}
+    async def fetch():
+        started = time.monotonic()
+        profile_query = getattr(ctx.so1_client, "query_profile", None)
+        try:
+            if callable(profile_query):
+                basic = await profile_query(name, region_name=region_str or None)
+            else:
+                raw = await ctx.so1_client.query_summoner(name, region_name=region_str or None)
+                basic = consume_cross_raw(raw)["basic"]
+            basic = validate_public_profile(name, region_str, basic)
+            _check_fresh_authorization(state, name, started)
+        except (BattleAccessError, BattleIdentityError, So1ClientError):
+            _mark_revoked(state, name)
+            raise
+        result = _activity_payload(name, region_str, basic)
+        state.activity.set(key, (started, result))
+        return result
+    return await _singleflight(state, "time:" + key, fetch)
+
+
+async def _recover_history(ctx: AppContext, name: str, region: str, basic: Dict[str, Any],
+                           rank: Any, pretty: Dict[str, Any]) -> Dict[str, Any]:
+    """Only a fresh authorized profile plus typed transient history failure
+    can admit a historical record. Old unbound snapshots remain unusable."""
+    db = getattr(ctx, "db", None)
+    row = await get_cross_snapshot(db, query_name=name, region=region or "AUTO") if db else None
+    cached = row.get("payload_pretty") if isinstance(row, dict) and row.get("is_success") else None
+    if (isinstance(cached, dict) and cached.get("identity_verified") is True
+            and cached.get("snapshot_identity_binding") == _identity_binding(basic)
+            and isinstance(cached.get("battle_v2"), dict)
+            and cached["battle_v2"].get("version") == 2):
+        current_ranked = pretty["battle_v2"]["ranked"]
+        model = {**cached["battle_v2"], "ranked": current_ranked}
+        return {
+            **pretty, "battle_v2": model,
+            "recent_matches": cached.get("recent_matches", []),
+            "winrate_recent": cached.get("winrate_recent", "未知"),
+            "avg_kda_recent": cached.get("avg_kda_recent"),
+            "source": "snapshot", "is_stale": True, "history_available": True,
+            "snapshot_updated_at": format_last_game_activity(cached.get("data_updated_at_ms")),
+            "errors": [{"message": "近期详细战绩来自历史快照"}], "cache_expires_in": 0,
+        }
+    return {**pretty, "source": "live", "history_available": False,
+            "winrate_recent": "未知", "avg_kda_recent": None,
+            "errors": [{"message": "近期详细战绩暂不可用"}], "cache_expires_in": 0}
 
 
 @measured("query_data")
 async def query_cross(ctx: AppContext, *, name: str, region: Optional[str], output_format: str) -> Dict[str, Any]:
     _validate_request_name(name)
-    region_str = region.strip() if region else ""
-    region_key = region_str or "AUTO"
-    cache_key = f"cross:verified-v2:{name}:{region_key}"
+    region_str = _canonical_region(region)
+    state = _state(ctx)
+    key = _cache_key(name, region_str)
     if output_format != "raw":
-        cached, ttl = ctx.cross_cache.get_with_remaining_ttl(cache_key)
-        if isinstance(cached, dict):
-            age_ms = int(time.time() * 1000) - int(cached.get("data_updated_at_ms") or 0)
-            if cached.get("identity_verified") is True and 0 <= age_ms < 60_000:
-                return {**cached, "source": "cache", "cache_origin": "live",
-                        "cache_expires_in": min(ttl, max(0, (60_000 - age_ms) // 1000))}
-    try:
-        raw = await ctx.so1_client.query_summoner(name, region_name=region_str or None)
-        parsed = consume_cross_raw(raw)
-        basic = validate_public_profile(name, region_str, parsed["basic"])
-        rank, history = parsed["rank"], parsed["history"]
-        with span("parse"):
-            pretty = build_cross_pretty(
-                name=name, region=region_str, basic=basic, rank=rank, history=history,
-                errors=[], cache=ctx.cross_cache, logger=ctx.logger,
-            )
-        pretty.update(source="live", is_stale=False, snapshot_updated_at="",
-                      data_updated_at_ms=int(time.time() * 1000), identity_verified=True,
-                      cache_expires_in=min(ctx.config.cache_seconds, 60))
-        if output_format == "raw":
-            # Keep the response envelope, but expose only known game metrics
-            # for other participants. Do not return their account identifiers.
-            public_history = deepcopy(history)
-            safe_fields = {"championID", "championId", "championName", "teamId",
-                           "kills", "deaths", "assists", "win", "goldEarned",
-                           "totalDamageDealtToChampions", "totalDamageTaken"}
-            for game in public_history:
-                game["participants"] = [
-                    p if p.get("puuid") == basic["puuid"] else {
-                        k: v for k, v in p.items() if k in safe_fields
-                    } for p in game["participants"] if isinstance(p, dict)
-                ]
-            response = {
-                "name": name, "region": region_str, "basic": {
-                    k: v for k, v in basic.items() if not k.startswith("_resolved_")
-                }, "ranked": rank, "history": public_history,
-                "raw_endpoint_count": len(raw), "errors": [],
-                "source": "live", "is_stale": False, "snapshot_updated_at": "",
-                "cache_expires_in": 0,
-            }
-        else:
-            response = pretty
-        ctx.cross_cache.set(cache_key, pretty)
-        db_instance = ctx.ensure_db()
-        if db_instance is not None:
-            await upsert_cross_snapshot(
-                db_instance, query_name=name, region=region_key, display_name=name,
-                payload_pretty=pretty, payload_raw=None,
-            )
-        return response
-    except (BattleAccessError, BattleIdentityError):
-        # Invalidate the shared entry if an explicit fresh request detects
-        # denial or wrong identity (e.g. a concurrent raw request).
-        ctx.cross_cache.set(cache_key, None)
-        raise
-    except So1ClientError:
-        ctx.cross_cache.set(cache_key, None)
-        logger.warning("battle upstream rejected")
-        # The legacy provider error cannot distinguish refusal from failure.
-        # Do not revive historical data without a fresh authorization proof.
-        raise RuntimeError("战绩查询暂不可用") from None
+        cached = _cached(state, state.data, key, name)
+        if cached is not None:
+            return cached
+
+    async def fetch():
+        started = time.monotonic()
+        try:
+            raw = await ctx.so1_client.query_summoner(name, region_name=region_str or None)
+            parsed = consume_cross_raw(raw)
+            basic = validate_public_profile(name, region_str, parsed["basic"])
+            rank, history = parsed["rank"], parsed["history"]
+            partial = parsed["recoverable_history_failure"] and history is None
+            if partial and output_format == "raw":
+                raise RuntimeError("原始战绩暂不可用")
+            with span("parse"):
+                pretty = build_cross_pretty(
+                    name=name, region=region_str, basic=basic, rank=rank,
+                    history=[] if partial else history, errors=[],
+                    cache=ctx.cross_cache, logger=ctx.logger,
+                )
+            _check_fresh_authorization(state, name, started)
+            pretty.update(source="live", is_stale=False, snapshot_updated_at="",
+                          data_updated_at_ms=int(time.time() * 1000), identity_verified=True,
+                          cache_expires_in=60)
+            if partial:
+                result = await _recover_history(ctx, name, region_str, basic, rank, pretty)
+                _check_fresh_authorization(state, name, started)
+                return result
+            if output_format == "raw":
+                public_history = deepcopy(history)
+                safe_fields = {"championID", "championId", "championName", "teamId",
+                               "kills", "deaths", "assists", "win", "goldEarned",
+                               "totalDamageDealtToChampions", "totalDamageTaken"}
+                for game in public_history:
+                    game["participants"] = [
+                        p if p.get("puuid") == basic["puuid"] else {
+                            k: v for k, v in p.items() if k in safe_fields
+                        } for p in game["participants"] if isinstance(p, dict)
+                    ]
+                response = {
+                    "name": name, "region": region_str, "basic": {
+                        k: v for k, v in basic.items() if not k.startswith("_resolved_")
+                    }, "ranked": rank, "history": public_history,
+                    "raw_endpoint_count": len(raw), "errors": [],
+                    "source": "live", "is_stale": False, "snapshot_updated_at": "",
+                    "cache_expires_in": 0,
+                }
+            else:
+                response = pretty
+            state.data.set(key, (started, pretty))
+            _queue_snapshot(ctx, state, name=name, region=region_str, payload=pretty,
+                            binding=_identity_binding(basic))
+            return response
+        except (BattleAccessError, BattleIdentityError):
+            _mark_revoked(state, name)
+            raise
+        except So1ClientError:
+            _mark_revoked(state, name)
+            logger.warning("battle upstream rejected")
+            raise RuntimeError("战绩查询暂不可用") from None
+
+    return await _singleflight(state, ("raw:" if output_format == "raw" else "full:") + key, fetch)

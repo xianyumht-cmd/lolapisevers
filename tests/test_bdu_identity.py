@@ -1,10 +1,11 @@
+import asyncio
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from cache import TTLCache
 from services.cross_formatter import BattleAccessError, BattleIdentityError, validate_public_profile, verified_match_player
-from services.cross_query_service import query_cross, query_cross_time
+from services.cross_query_service import query_cross, query_cross_time, _state, _identity_binding
 from services.lol_static import format_last_game_activity, last_game_timestamp_ms
 from so1_client import LEGACY_BASIC_URL, LEGACY_RANKED_URL, LEGACY_HISTORY_URL, So1ClientError
 
@@ -57,7 +58,7 @@ class BattleIdentityTests(unittest.IsolatedAsyncioTestCase):
             ctx = context(raw)
             with self.assertRaises(error):
                 await query_cross(ctx, name="Fixture#12345", region=None, output_format="raw")
-            self.assertIsNone(ctx.cross_cache.get("cross:verified-v2:Fixture#12345:AUTO"))
+            self.assertEqual(len(_state(ctx).data), 0)
             ctx.ensure_db.assert_not_called()
             ctx.so1_client.query_summoner.assert_awaited_once()
 
@@ -69,6 +70,8 @@ class BattleIdentityTests(unittest.IsolatedAsyncioTestCase):
         ) as save:
             data = await query_cross(ctx, name="Fixture#12345", region=None, output_format="pretty")
             cached = await query_cross(ctx, name="Fixture#12345", region=None, output_format="image")
+            if _state(ctx).writes:
+                await asyncio.gather(*list(_state(ctx).writes))
         self.assertTrue(data["identity_verified"])
         self.assertEqual(cached["source"], "cache")
         self.assertLessEqual(cached["cache_expires_in"], 60)
@@ -89,6 +92,7 @@ class BattleIdentityTests(unittest.IsolatedAsyncioTestCase):
         ctx.so1_client.query_profile.assert_awaited_once()
         ctx.so1_client.query_summoner.assert_not_awaited()
         ctx.ensure_db.assert_not_called()
+        _state(ctx).activity = TTLCache(ttl_seconds=0)
         ctx.so1_client.query_profile.return_value = profile(privacy="PRIVATE")
         with self.assertRaises(BattleAccessError):
             await query_cross_time(ctx, name="Fixture#12345", region=None)
@@ -99,3 +103,51 @@ class BattleIdentityTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError, "战绩查询暂不可用"):
             await query_cross(ctx, name="Fixture#12345", region=None, output_format="pretty")
         ctx.ensure_db.assert_not_called()
+
+
+    async def test_same_identity_concurrent_formats_share_one_fetch(self):
+        ctx = context(upstream())
+        gate = asyncio.Event()
+        async def delayed(*args, **kwargs):
+            await gate.wait()
+            return upstream()
+        ctx.so1_client.query_summoner.side_effect = delayed
+        a = asyncio.create_task(query_cross(ctx, name="Fixture#12345", region=None, output_format="pretty"))
+        b = asyncio.create_task(query_cross(ctx, name="fixture#12345", region=None, output_format="image"))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        gate.set()
+        first, second = await asyncio.gather(a, b)
+        self.assertEqual(first["last_online_time"], second["last_online_time"])
+        ctx.so1_client.query_summoner.assert_awaited_once()
+        if _state(ctx).writes:
+            await asyncio.gather(*list(_state(ctx).writes))
+
+    async def test_partial_without_verified_snapshot_preserves_current_activity(self):
+        raw = upstream(profile(lastGameDate=1780000000000))
+        raw[LEGACY_HISTORY_URL] = {"success": False, "recoverable_history_failure": True}
+        ctx = context(raw)
+        data = await query_cross(ctx, name="Fixture#12345", region=None, output_format="pretty")
+        self.assertFalse(data["history_available"])
+        self.assertFalse(data["is_stale"])
+        self.assertEqual(data["last_game_time_ms"], 1780000000000)
+        self.assertIsNone(data["avg_kda_recent"])
+        self.assertEqual(len(_state(ctx).data), 0)
+        ctx.ensure_db.assert_not_called()
+
+    async def test_partial_snapshot_requires_fresh_matching_binding(self):
+        raw = upstream(profile(lastGameDate=1780000000000))
+        raw[LEGACY_HISTORY_URL] = {"success": False, "recoverable_history_failure": True}
+        for binding, expect_stale in (("wrong", False), (_identity_binding(profile()), True)):
+            ctx = context(raw)
+            ctx.db = Mock()
+            snapshot = {"is_success": True, "payload_pretty": {
+                "identity_verified": True, "snapshot_identity_binding": binding,
+                "battle_v2": {"version": 2, "rows": [], "ranked": []},
+                "data_updated_at_ms": 1780000000000,
+            }}
+            with patch("services.cross_query_service.get_cross_snapshot",
+                       new=AsyncMock(return_value=snapshot)):
+                data = await query_cross(ctx, name="Fixture#12345", region=None, output_format="pretty")
+            self.assertEqual(data["is_stale"], expect_stale)
+            self.assertEqual(data["last_game_time_ms"], 1780000000000)
