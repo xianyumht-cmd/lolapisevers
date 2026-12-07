@@ -8,7 +8,7 @@ from typing import Any, Dict, Mapping
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
-from renderers.cross_image import build_cross_image_response
+from renderers.cross_image import build_cross_image_response, build_bdu_image_response
 from renderers.query_text_card import build_query_text_card_response
 from renderers.shard_image import build_shard_image_response
 from routers.aram_augments import _build_cached_image_response
@@ -148,6 +148,8 @@ async def _render_feature_image(
     if feature == "shard":
         return await asyncio.to_thread(build_shard_image_response, ctx, payload)
     if feature == "battle":
+        if payload.get("view"):
+            return await asyncio.to_thread(build_bdu_image_response, ctx, payload, text)
         return await asyncio.to_thread(build_cross_image_response, ctx, payload)
     if feature == "aram":
         return await asyncio.to_thread(

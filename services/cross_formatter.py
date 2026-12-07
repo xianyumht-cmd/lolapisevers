@@ -340,6 +340,13 @@ def _normalize_bdu_match(item: Dict[str, Any], player: Dict[str, Any],
                win=player.get("win") if type(player.get("win")) is bool and mode != "arena" else None,
                items=[_metric(player, f"item{i}") for i in range(7)],
                spells=[_metric(player, f"spell{i}Id") for i in (1, 2)])
+    perks = player.get("perks") if isinstance(player.get("perks"), dict) else {}
+    styles = perks.get("styles") if isinstance(perks.get("styles"), list) else []
+    row["runes"] = [
+        _nonnegative(selection.get("perk"))
+        for style in styles[:2] if isinstance(style, dict)
+        for selection in (style.get("selections") or [])[:6] if isinstance(selection, dict)
+    ]
     k, d, a = (row[key] for key in ("kills", "deaths", "assists"))
     row["kda"] = round((k + a) / max(d, 1), 2) if None not in (k, d, a) else None
     position = str(player.get("individualPosition") or "").upper()

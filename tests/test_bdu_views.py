@@ -43,3 +43,26 @@ class BattleViewTests(unittest.TestCase):
         match = select_battle_view({"battle_v2": new}, BattleQueryIntent(view="match", mode="hextech", match_index=3),
                                    name=self.name, match_key=key)
         self.assertEqual(match["view_match"]["match_id"], "13")
+
+
+    def test_overview_png_budget_and_no_network(self):
+        import io
+        import time
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from PIL import Image
+        from renderers.cross_image import build_bdu_image_response
+        data = select_battle_view(self.payload, BattleQueryIntent(), name=self.name)
+        with patch("renderers.cross_image.prefetch_image_urls", side_effect=AssertionError("remote assets")), patch(
+            "requests.get", side_effect=AssertionError("network")
+        ):
+            start = time.perf_counter()
+            response = build_bdu_image_response(SimpleNamespace(), data, format_battle_view_text(data))
+            elapsed = (time.perf_counter() - start) * 1000
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.media_type, "image/png")
+        self.assertLessEqual(len(response.body), 100 * 1024)
+        with Image.open(io.BytesIO(response.body)) as img:
+            self.assertGreaterEqual(img.width, 360)
+            self.assertGreaterEqual(img.height, 420)
+        print(f"BDU synthetic overview: {len(response.body)} bytes, {elapsed:.1f} ms")
