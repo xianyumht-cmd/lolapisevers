@@ -251,3 +251,11 @@ beyond the existing delivery surface, or GroupGuard protocol change.
 The field's actual semantics and live authorized-use acceptance remain
 unverified. This supersedes the earlier live PUBLIC-only design; AGENTS.md
 CPP requires old/new compatibility tests before publication.
+
+## 2026-12-07 — SBC canonical queries and consumer annotations
+
+Give the versioned canonical request its own route so older services cannot
+interpret new business parameters as an ordinary battle query. Keep the
+published GroupGuard path and its v1 acknowledgement. The two routes share
+one verified business execution. Discovery makes no upstream requests.
+Consumer annotations remain bounded and request-local in battle images.

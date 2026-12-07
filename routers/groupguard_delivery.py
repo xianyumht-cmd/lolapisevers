@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
+from functools import partial
 from typing import Any, Dict, Mapping
 
 from fastapi import APIRouter, Request
@@ -16,9 +18,10 @@ from services.service_quality import bind_request, mark_result, mark_delivery, m
 from services.api_parser_center import LolBanQueryError
 from services.aram_augments_service import query_aram_augments
 from services.battle_delivery import (
-    BATTLE_QUERY_VERSION, BattleQueryIntent, battle_help_text, battle_meta,
+    BATTLE_MODES, BATTLE_QUERY_VERSION, BATTLE_VIEWS, MODE_FILTER_VIEWS, BattleQueryIntent,
+    battle_image_annotations, battle_meta, battle_structured_result, canonical_battle_intent,
     format_battle_text, format_battle_time_text, format_battle_view_text,
-    parse_battle_query_tail, resolve_battle_context, select_battle_view,
+    resolve_battle_context, select_battle_view,
 )
 from services.contact_risk_report_delivery import (
     contact_risk_report_meta,
@@ -33,7 +36,11 @@ from services.contact_risk_service import (
 from services.cross_query_service import query_cross, query_cross_time
 from services.cross_formatter import BattleAccessError, BattleIdentityError
 from services.dynamic_query_service import dynamic_meta, format_dynamic_text, query_dynamic
-from services.groupguard_protocol import canonical_feature, canonical_report_feature
+from services.groupguard_protocol import (
+    DELIVERY_PROTOCOL, canonical_feature, canonical_report_feature,
+    legacy_battle_help_text, parse_legacy_battle_tail,
+)
+from services.lol_static import REGION_CODE_NAMES
 from services.lolban_runtime import get_lolban_service
 from services.lolban_service import format_lolban_text, valid_qq
 from services.main_control_security import require_control_access
@@ -97,6 +104,7 @@ def _json_error(
     client_request_id: str,
     server_request_id: str,
     business_code: str = "",
+    protocol: str = DELIVERY_PROTOCOL,
 ) -> JSONResponse:
     code, retryable, retry_after = _error_code(status_code)
     return JSONResponse(
@@ -109,6 +117,7 @@ def _json_error(
             retry_after_seconds=retry_after,
             client_request_id=client_request_id,
             server_request_id=server_request_id,
+            protocol=protocol,
         ),
     )
 
@@ -143,13 +152,14 @@ async def _render_feature_image(
     feature: str,
     payload: Dict[str, Any],
     text: str,
+    annotations: tuple[str, ...] = (),
 ) -> Response:
     ctx = getattr(request.app.state, "ctx", None)
     if feature == "shard":
         return await asyncio.to_thread(build_shard_image_response, ctx, payload)
     if feature == "battle":
         if payload.get("view"):
-            return await asyncio.to_thread(build_bdu_image_response, ctx, payload, text)
+            return await asyncio.to_thread(build_bdu_image_response, ctx, payload, text, annotations)
         return await asyncio.to_thread(build_cross_image_response, ctx, payload)
     if feature == "aram":
         return await asyncio.to_thread(
@@ -182,9 +192,10 @@ def _meta_for_feature(
     payload: Mapping[str, Any],
     *,
     delivery_fallback: str = "",
+    canonical: bool = False,
 ):
     if feature == "battle":
-        return battle_meta(payload, delivery_fallback=delivery_fallback)
+        return battle_meta(payload, delivery_fallback=delivery_fallback, canonical=canonical)
     if feature in {"scammer", "peer"}:
         meta = dict(contact_risk_meta(payload))
         meta["delivery_fallback"] = str(delivery_fallback or "")
@@ -215,35 +226,165 @@ def _identifier_parameters(parameters: Mapping[str, Any]) -> tuple[str, str]:
     return identifier_type, identifier
 
 
+QUERY_PROTOCOL = "lol-query.v1"
+_MAX_QUERY_REQUEST_BYTES = 512 * 1024
+_QUERY_FIELDS = {
+    "battle": {"name", "region", "view", "mode", "match_index", "battle_context"},
+    "shard": {"hero"},
+    "aram": {"hero"},
+    "lolban": {"qq"},
+    "scammer": {"identifier_type", "identifier"},
+    "peer": {"identifier_type", "identifier"},
+    "dynamic": {"command_id"},
+}
+_QUERY_REQUIRED = {
+    "battle": {"name"}, "shard": {"hero"}, "aram": {"hero"}, "lolban": {"qq"},
+    "scammer": {"identifier_type", "identifier"}, "peer": {"identifier_type", "identifier"},
+    "dynamic": {"command_id"},
+}
+_OUTPUTS = ("auto", "image", "text", "forward")
+_LEGACY_BATTLE_HINTS = {
+    "overview": ("更多：列表 / 第N场 / 排位 / 英雄 / 表现 / 模式 / 时间 / 帮助",
+                 ("更多：列表 / 第N场 / 排位 / 英雄 / 表现 / 模式 / 时间",)),
+    "list": ("可用 第N场 查询当前列表的指定记录（5分钟内）",
+             ("可用 第N场 查询当前列表的指定记录（5分钟内）",)),
+}
+
+
+@router.get("/api/v1/query/capabilities")
+async def query_capabilities():
+    features = {key: {"outputs": _OUTPUTS, "required_parameters": sorted(_QUERY_REQUIRED[key]),
+                      "parameters": sorted(fields)} for key, fields in _QUERY_FIELDS.items()}
+    features["battle"].update(
+        outputs=(*_OUTPUTS, "structured"), views=BATTLE_VIEWS, modes=BATTLE_MODES,
+        regions=sorted(REGION_CODE_NAMES), mode_filter_views=MODE_FILTER_VIEWS,
+        time_outputs=("text", "structured"), annotation_views=("overview", "list"),
+        annotation_max_lines=6, annotation_max_line_chars=40,
+    )
+    features["dynamic"]["configured_parameters"] = True
+    return JSONResponse({"protocols": [QUERY_PROTOCOL, DELIVERY_PROTOCOL], "features": features},
+                        headers={"Cache-Control": "max-age=300"})
+
+
+def _validate_canonical_query(body: Dict[str, Any], feature: str) -> None:
+    if body.keys() - {"protocol", "feature", "parameters", "preferred", "capabilities", "request_id", "annotations"}:
+        raise ValueError("unsupported query field")
+    if "request_id" in body and not isinstance(body["request_id"], str):
+        raise ValueError("request_id must be a string")
+    parameters = body.get("parameters")
+    if not isinstance(parameters, dict) or not _QUERY_REQUIRED[feature] <= parameters.keys():
+        raise ValueError("missing required parameters")
+    if feature != "dynamic" and parameters.keys() - _QUERY_FIELDS[feature]:
+        raise ValueError("unsupported business parameter")
+    if feature != "battle":
+        limit = 1000 if feature == "dynamic" else 128
+        if len(parameters) > 33 or any(
+            not isinstance(value, str) or not value.strip() or len(value) > limit
+            for value in parameters.values()
+        ):
+            raise ValueError("invalid business parameters")
+    allowed = (*_OUTPUTS, "structured") if feature == "battle" else _OUTPUTS
+    if body.get("preferred", "auto") not in allowed:
+        raise ValueError("unsupported output format")
+    capabilities = body.get("capabilities", {})
+    if (not isinstance(capabilities, dict) or capabilities.keys() - {"text", "image", "forward"}
+            or any(type(value) is not bool for value in capabilities.values())):
+        raise ValueError("capabilities must contain boolean values for text, image or forward")
+    if feature in {"scammer", "peer"} and parameters["identifier_type"] not in ("qq", "wechat"):
+        raise ValueError("unsupported identifier type")
+
+
+@router.post("/api/v1/query")
+async def canonical_query(request: Request):
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > _MAX_QUERY_REQUEST_BYTES:
+            return _json_error(
+                feature="unknown", status_code=413, message="Query request exceeds the size limit",
+                client_request_id="", server_request_id=request_id(),
+                business_code="request_too_large", protocol=QUERY_PROTOCOL,
+            )
+        data.extend(chunk)
+    try:
+        body = json.loads(data.decode("utf-8"))
+        if not isinstance(body, dict):
+            raise ValueError("JSON object required")
+    except (ValueError, RecursionError):
+        return _json_error(
+            feature="unknown", status_code=400, message="Expected a UTF-8 JSON object",
+            client_request_id="", server_request_id=request_id(),
+            business_code="invalid_request", protocol=QUERY_PROTOCOL,
+        )
+    return await _query(request, body, canonical=True)
+
+
 @router.post("/api/v1/groupguard/query")
 async def groupguard_query(request: Request, body: Dict[str, Any]):
+    return await _query(request, body, canonical=False)
+
+
+async def _query(request: Request, body: Any, *, canonical: bool):
     server_request_id = request_id()
     bind_request("unknown", server_request_id)
-    body = body if isinstance(body, dict) else {}
+    protocol = QUERY_PROTOCOL if canonical else DELIVERY_PROTOCOL
+    query_error = partial(_json_error, protocol=protocol)
+    query_success = partial(success_envelope, protocol=protocol)
+    if not isinstance(body, dict):
+        body = {}
     try:
         client_request_id = safe_client_request_id(body.get("request_id"))
     except ValueError as exc:
-        return _json_error(
+        return query_error(
             feature="unknown",
             status_code=400,
             message=str(exc),
             client_request_id="",
             server_request_id=server_request_id,
         )
-    feature = _canonical_feature(body.get("feature"))
+    raw_feature = body.get("feature")
+    feature = raw_feature if canonical and isinstance(raw_feature, str) and raw_feature in _QUERY_FIELDS else ""
+    if not canonical:
+        feature = _canonical_feature(raw_feature)
     bind_request(feature, server_request_id, client_request_id)
     parameters = body.get("parameters") if isinstance(body.get("parameters"), dict) else {}
     capabilities = normalize_capabilities(body.get("capabilities"))
     preferred = normalize_preferred(body.get("preferred"))
 
+    if canonical and body.get("protocol") != QUERY_PROTOCOL:
+        return query_error(
+            feature=feature, status_code=400, message="Unsupported query protocol",
+            client_request_id=client_request_id, server_request_id=server_request_id,
+            business_code="unsupported_contract",
+        )
     if not feature:
-        return _json_error(
+        return query_error(
             feature="unknown",
             status_code=400,
             message="不支持的查询功能",
+            business_code="unsupported_feature" if canonical else "",
             client_request_id=client_request_id,
             server_request_id=server_request_id,
         )
+
+    annotations: tuple[str, ...] = ()
+    battle_request = None
+    structured = False
+    if canonical:
+        try:
+            _validate_canonical_query(body, feature)
+            structured = body.get("preferred") == "structured"
+            if feature == "battle":
+                battle_request = canonical_battle_intent(parameters)
+            if "annotations" in body:
+                if (battle_request is None or battle_request[1].view not in {"overview", "list"}
+                        or structured or preferred not in {"auto", "image"} or not capabilities["image"]):
+                    raise ValueError("annotations require image delivery for overview or list")
+                annotations = battle_image_annotations(body["annotations"])
+        except ValueError as exc:
+            return query_error(
+                feature=feature, status_code=400, message=str(exc),
+                client_request_id=client_request_id, server_request_id=server_request_id,
+            )
 
     ctx = getattr(request.app.state, "ctx", None)
     if feature in {
@@ -254,7 +395,7 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
         "peer",
         "dynamic",
     } and ctx is None:
-        return _json_error(
+        return query_error(
             feature=feature,
             status_code=503,
             message="查询服务暂不可用，请稍后再试",
@@ -266,7 +407,7 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
         if feature == "lolban":
             qq = str(parameters.get("qq") or "").strip()
             if not valid_qq(qq):
-                return _json_error(
+                return query_error(
                     feature=feature,
                     status_code=400,
                     message="请输入有效的QQ号（5-11位数字）",
@@ -289,31 +430,31 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
             )
             text = format_contact_risk_text(payload)
         elif feature == "battle":
-            name = str(
-                parameters.get("name") or parameters.get("player_id") or ""
-            ).strip()
-            region = str(parameters.get("region") or "").strip() or None
-            # Only opt-in consumers send query_tail. Keep legacy name/region
-            # behavior unchanged until the remaining BDU views are ready.
-            has_tail = "query_tail" in parameters
-            intent = None
-            if has_tail:
-                try:
-                    intent = parse_battle_query_tail(parameters["query_tail"], region=region or "")
-                except ValueError as exc:
-                    return _json_error(
-                        feature=feature, status_code=400, message=str(exc),
-                        client_request_id=client_request_id, server_request_id=server_request_id,
-                    )
+            has_tail = not canonical and "query_tail" in parameters
+            if battle_request is not None:
+                name, intent = battle_request
                 region = intent.region or None
+            else:
+                name = str(parameters.get("name") or parameters.get("player_id") or "").strip()
+                region = str(parameters.get("region") or "").strip() or None
+                intent = None
+                if has_tail:
+                    try:
+                        intent = parse_legacy_battle_tail(parameters["query_tail"], region=region or "")
+                    except ValueError as exc:
+                        return query_error(
+                            feature=feature, status_code=400, message=str(exc),
+                            client_request_id=client_request_id, server_request_id=server_request_id,
+                        )
+                    region = intent.region or None
             if intent is not None and intent.view == "help":
                 payload = {"source": "local", "battle_query_version": BATTLE_QUERY_VERSION}
                 payload["view"] = "help"
-                text = battle_help_text()
+                text = legacy_battle_help_text()
                 preferred = "text"
             else:
                 if not name:
-                    return _json_error(
+                    return query_error(
                         feature=feature,
                         status_code=400,
                         message="请输入玩家ID，例如：张三#12345",
@@ -324,7 +465,7 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
                     payload = await query_cross_time(ctx, name=name, region=region)
                     payload = {**payload, "battle_query_version": BATTLE_QUERY_VERSION}
                     payload["view"] = "time"
-                    text = format_battle_time_text(payload)
+                    text = format_battle_time_text(payload) if not structured else ""
                     preferred = "text"
                 else:
                     intent = intent or BattleQueryIntent(region=region or "")
@@ -334,8 +475,9 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
                             match_key = resolve_battle_context(parameters.get("battle_context"),
                                                                name, region or "", intent.mode, intent.match_index)
                         except ValueError as exc:
-                            return _json_error(
+                            return query_error(
                                 feature=feature, status_code=400, message=str(exc),
+                                business_code="invalid_battle_context" if canonical else "",
                                 client_request_id=client_request_id, server_request_id=server_request_id,
                             )
                     payload = await query_cross(
@@ -346,15 +488,18 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
                     if isinstance(payload.get("battle_v2"), dict):
                         payload = select_battle_view(payload, intent, name=name, region=region or "",
                                                      match_key=match_key)
-                        text = format_battle_view_text(payload)
-                    elif intent.view == "overview" and not intent.mode and not has_tail:
+                        text = format_battle_view_text(payload) if not structured else ""
+                        if not canonical and intent.view in _LEGACY_BATTLE_HINTS:
+                            hint_text, annotations = _LEGACY_BATTLE_HINTS[intent.view]
+                            text += "\n" + hint_text
+                    elif intent.view == "overview" and not intent.mode and not has_tail and not canonical:
                         text = format_battle_text(payload)
                     else:
                         raise ValueError("战绩数据版本不兼容，请稍后重新查询")
         else:
             hero = str(parameters.get("hero") or "").strip()
             if not hero:
-                return _json_error(
+                return query_error(
                     feature=feature,
                     status_code=400,
                     message="请输入英雄中文名、称号或英文名",
@@ -369,6 +514,15 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
                 text = format_aram_text(payload)
 
         mark_result(feature, payload)
+        if structured:
+            result = query_success(
+                feature=feature, delivery={}, meta=battle_meta(payload, canonical=True),
+                client_request_id=client_request_id, server_request_id=server_request_id,
+            )
+            del result["delivery"]
+            result["result"] = battle_structured_result(payload)
+            mark_delivery("structured")
+            return JSONResponse(content=result)
         data_ready = time.perf_counter()
         render_started = render_finished = None
         wants_image = (
@@ -387,6 +541,7 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
                 feature,
                 payload,
                 text,
+                annotations,
             )
             render_finished = time.perf_counter()
             if _image_response_ok(rendered):
@@ -397,12 +552,12 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
                     filename=_filename(feature, payload),
                 )
                 mark_delivery("image")
-                meta = _meta_for_feature(feature, payload)
+                meta = _meta_for_feature(feature, payload, canonical=canonical)
                 timing = delivery_timing(data_ready, delivery_started, render_started, render_finished, rendered)
                 if timing is not None:
                     meta["timing"] = timing
                 return JSONResponse(
-                    content=success_envelope(
+                    content=query_success(
                         feature=feature,
                         delivery=delivery,
                         meta=meta,
@@ -419,12 +574,12 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
             preferred if preferred != "image" else "auto",
         )
         mark_delivery("forward" if delivery.get("kind") == "forward" else "text", bool(fallback_reason))
-        meta = _meta_for_feature(feature, payload, delivery_fallback=fallback_reason)
+        meta = _meta_for_feature(feature, payload, delivery_fallback=fallback_reason, canonical=canonical)
         timing = delivery_timing(data_ready, delivery_started, render_started, render_finished)
         if timing is not None:
             meta["timing"] = timing
         return JSONResponse(
-            content=success_envelope(
+            content=query_success(
                 feature=feature,
                 delivery=delivery,
                 meta=meta,
@@ -433,7 +588,7 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
             )
         )
     except (BattleAccessError, BattleIdentityError) as exc:
-        return _json_error(
+        return query_error(
             feature=feature, status_code=exc.status_code, message=exc.detail,
             client_request_id=client_request_id, server_request_id=server_request_id,
             business_code="permission_denied" if isinstance(exc, BattleAccessError) else "identity_mismatch",
@@ -441,7 +596,7 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
     except LolBanQueryError as exc:
         mark_query_failure(exc)
         logger.warning("groupguard query failed feature=%s error=%s", feature, exc.code)
-        return _json_error(
+        return query_error(
             feature=feature,
             status_code=exc.status_code,
             message=str(exc),
@@ -450,10 +605,10 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
             business_code=exc.code,
         )
     except ValueError as exc:
-        return _json_error(
+        return query_error(
             feature=feature,
             status_code=406,
-            message=str(exc),
+            message="无法生成请求的查询结果" if canonical else str(exc),
             client_request_id=client_request_id,
             server_request_id=server_request_id,
         )
@@ -468,7 +623,7 @@ async def groupguard_query(request: Request, body: Dict[str, Any]):
             detail = "查询服务暂不可用，请稍后再试"
         elif not detail:
             detail = "查询失败，请检查参数"
-        return _json_error(
+        return query_error(
             feature=feature,
             status_code=status_code,
             message=detail,

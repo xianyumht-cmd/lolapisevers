@@ -161,3 +161,11 @@ Treat configuration behavior as one cross-surface contract. Runtime logic and th
 - Optimization, refactoring and reliability work must preserve existing legitimate product capabilities and approved API semantics. Do not invent business denial rules or reduce valid query coverage from undocumented metadata or assumptions. Verify the upstream response contract and distinguish identity/data correctness from upstream access decisions.
 - Honor actual access restrictions, explicit upstream refusals and applicable data-use limits. A successful transport response is not by itself proof of authorization for every field. Do not introduce alternate access paths to bypass refusal, and do not use stored data to circumvent a denial.
 - Before release, compare old/new behavior on representative authorized success, missing/unknown optional metadata, upstream errors, identity mismatch and fallback cases. Clearly disclose intentional compatibility changes; synthetic green CI alone does not establish live compatibility. Obtain product approval for deliberate scope reductions unrelated to required security or correctness.
+
+## 13. Service Boundary & Contract Governance (SBC)
+
+- Classify changes as application interaction, interface contract, business implementation, presentation rendering, or infrastructure and operations before choosing a repository.
+- lolapisevers owns upstream access, normalization, validation, calculations, caches, freshness, result presentation and business errors. Channel-specific triggers, localized command aliases, help, permissions and delivery belong to each consumer.
+- Canonical queries use typed business parameters and discoverable capability IDs. Translate released GroupGuard aliases and command tails at the compatibility boundary. Both routes must call the same business implementation.
+- Review both repositories for compatibility when the wire contract changes. Verify old consumer/new service, new consumer/old service, coordinated clients and generic consumption before releasing the service first.
+- Keep consumer presentation text bounded and separate from business-data identity and persistence. Include presentation identity if rendered output is ever cached.

@@ -295,3 +295,67 @@ Undocumented optional metadata is not an independent live denial code. The consu
 keeps tokens isolated and does not include QQ identities in the API parameters.
 Time/help return text even when image is preferred, subject to declared text
 capability. Other views honor the existing delivery preference.
+
+## SBC canonical query contract
+
+POST /api/v1/groupguard/query and /api/v1/groupguard/report retain their
+released envelopes and alias support. query_tail, localized feature aliases
+and legacy battle help remain compatibility inputs. Report write credentials
+continue to apply to the report route.
+
+GET /api/v1/query/capabilities advertises protocols, fields, outputs and battle
+options with a 300-second cache lifetime. Discovery does not fetch upstream data.
+POST /api/v1/query accepts a UTF-8 JSON object up to 512 KiB under the existing
+query service network access policy.
+
+~~~json
+{
+  "protocol": "lol-query.v1",
+  "feature": "battle",
+  "request_id": "desktop-example-001",
+  "parameters": {
+    "name": "Example#12345",
+    "region": "HN1",
+    "mode": "hextech",
+    "view": "performance"
+  },
+  "preferred": "structured"
+}
+~~~
+
+| Feature | Required parameters | Optional parameters |
+| --- | --- | --- |
+| battle | name string in name#tag form, up to 128 characters | See battle table |
+| aram, shard | hero string, up to 128 characters | |
+| lolban | qq string, 5–11 digits | |
+| scammer, peer | identifier_type (qq or wechat) and identifier string | |
+| dynamic | command_id with the configured business capability ID | Up to 32 configured string inputs, each up to 1,000 characters |
+
+| Battle parameter | Type and semantics |
+| --- | --- |
+| region | Optional region code advertised by capabilities. Omission uses service discovery |
+| view | Optional overview (default), list, match, ranked, champions, performance, modes, or time |
+| mode | Optional hextech, solo, flex, aram, or arena. Valid with overview, list, match, champions and performance |
+| match_index | Integer 1–15 required for match |
+| battle_context | Opaque list token required for match. Bound to the same player, region, mode and ordered match IDs for five minutes |
+
+Preferred outputs are auto, image, text and forward. Consumers can declare
+boolean text, image and forward capabilities. Omitted flags default to true.
+Battle time uses text by default. Delivery uses the existing image integrity
+scheme and text/forward fallbacks. Battle also accepts structured, which returns
+a normalized result in lieu of delivery. Datetimes use Unix milliseconds and
+missing metrics are null. Structured results carry no provider records or
+participant account IDs. Metadata echoes view and mode and includes the list
+context when applicable. Correlation includes request_id and client_request_id.
+
+Request errors include invalid_request, request_too_large, unsupported_contract,
+unsupported_feature, invalid_query and invalid_battle_context. Upstream denial
+and identity failure retain permission_denied and identity_mismatch.
+
+For overview/list with image capability and auto/image, annotations may contain
+only a lines array of 1–6 strings of up to 40 Unicode code points each. The
+server normalizes NFC and rejects control, format, surrogate, private-use,
+unassigned and line or paragraph separator characters. The renderer treats
+the strings as plain text and uses no external resources for annotations.
+Annotations remain request-local and are never written to the business cache
+or snapshots. BDU overview and list images are rendered independently.

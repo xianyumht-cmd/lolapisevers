@@ -35,6 +35,7 @@ ROUTES = {
     ("GET", "/lolban"): "lolban",
     ("GET", "/api/v2/lolban"): "lolban",
     ("POST", "/api/v1/groupguard/query"): "unknown",
+    ("POST", "/api/v1/query"): "unknown",
 }
 STAGES = frozenset({
     "query_data", "queue", "so1_auth", "so1_query", "so1_account",
@@ -307,7 +308,7 @@ def mark_query_failure(exc):
 def mark_delivery(kind, fallback=False):
     trace = _current.get()
     if trace is not None:
-        trace.update(delivery=_enum(kind, {"text", "image", "forward", "svg"}),
+        trace.update(delivery=_enum(kind, {"text", "image", "forward", "svg", "structured"}),
                      delivery_fallback=bool(fallback))
         if fallback and trace.event["outcome"] in ("success", "empty"):
             trace.update(outcome="degraded")
