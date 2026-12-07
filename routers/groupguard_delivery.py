@@ -480,8 +480,10 @@ async def _query(request: Request, body: Any, *, canonical: bool):
                                 business_code="invalid_battle_context" if canonical else "",
                                 client_request_id=client_request_id, server_request_id=server_request_id,
                             )
+                    can_render_match = not structured and preferred in {"auto", "image"} and capabilities["image"]
                     payload = await query_cross(
                         ctx, name=name, region=region, output_format="pretty",
+                        image_match_key=match_key if can_render_match else None,
                     )
                     # The legacy direct endpoint keeps its old ten-row projection.
                     # Group delivery consumes the versioned model.

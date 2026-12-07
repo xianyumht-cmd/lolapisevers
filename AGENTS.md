@@ -159,6 +159,7 @@ Treat configuration behavior as one cross-surface contract. Runtime logic and th
 ## 12. Capability preservation (CPP)
 
 - Optimization, refactoring and reliability work must preserve existing legitimate product capabilities and approved API semantics. Do not invent business denial rules or reduce valid query coverage from undocumented metadata or assumptions. Verify the upstream response contract and distinguish identity/data correctness from upstream access decisions.
+- Before declaring a business capability unavailable, inspect relevant research assets, upstream evidence, normalization and result projections. Distinguish missing data, intentional minimization, product choices, verified restrictions and unresolved evidence. Retain reusable findings in sanitized documentation and fixtures.
 - Honor actual access restrictions, explicit upstream refusals and applicable data-use limits. A successful transport response is not by itself proof of authorization for every field. Do not introduce alternate access paths to bypass refusal, and do not use stored data to circumvent a denial.
 - Before release, compare old/new behavior on representative authorized success, missing/unknown optional metadata, upstream errors, identity mismatch and fallback cases. Clearly disclose intentional compatibility changes; synthetic green CI alone does not establish live compatibility. Obtain product approval for deliberate scope reductions unrelated to required security or correctness.
 

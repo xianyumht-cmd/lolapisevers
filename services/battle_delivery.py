@@ -297,7 +297,16 @@ def select_battle_view(payload: Mapping[str, Any], intent: BattleQueryIntent,
         if match is None:
             raise ValueError("该场对局已不在当前记录中，请重新查询战绩列表")
         result["view_match"] = match
-        result["view_match_player"] = name
+        # Use the provider's spelling only when it agrees with the verified
+        # query. Match membership still comes from the normalized target flag.
+        profile_name = payload.get("name")
+        if not isinstance(profile_name, str) or [
+            unicodedata.normalize("NFC", part.strip()).casefold() for part in profile_name.split("#")
+        ] != [
+            unicodedata.normalize("NFC", part.strip()).casefold() for part in name.split("#")
+        ]:
+            profile_name = name
+        result["view_match_player"] = profile_name
         result["view_match_index"] = intent.match_index
     elif intent.view == "champions":
         groups = {}

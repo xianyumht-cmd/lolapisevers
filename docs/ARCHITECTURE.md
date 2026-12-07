@@ -110,8 +110,10 @@ backend, group, requester and target, without sending QQ identities to this
 service. This token is not an authorization grant.
 
 Overview and list use bounded local asset lookup with the existing optional
-nonblocking refresh. Every BDU image view has a dedicated layout over the
-same verified business projection. Last activity is the
+nonblocking refresh. Match images take peer Riot IDs from a view-only
+projection associated with the exact cached match and roster. The existing
+cache TTL and revocation apply to these labels. Public structured output
+and stored snapshots keep the shared statistics roster. Last activity is the
 observed lastGameDate in Beijing time, not presence. Arena placement is not
 converted to an ordinary win/loss. Statistics are derived from validated
 matches; unverified upstream aggregate denominators are not assumed.

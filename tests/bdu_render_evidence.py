@@ -5,12 +5,14 @@ import argparse
 import asyncio
 import contextlib
 import io
+import inspect
 import json
 import math
 import statistics
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
@@ -24,6 +26,7 @@ from services.battle_delivery import (
     BattleQueryIntent, battle_meta, format_battle_view_text, select_battle_view,
 )
 from services.cross_formatter import build_battle_v2
+from services.cross_query_service import _cache_key, _state, query_cross
 from services.query_delivery import image_delivery, success_envelope
 from tests.test_bdu_identity import context, profile, upstream
 from tests.test_bdu_model import game
@@ -42,6 +45,8 @@ STATIC = {
               "8139": "血之滋味", "8106": "终极猎人"},
 }
 NAME = "星界漫游者Fixture#12345"
+LONG_NAME = "星河Café・Étoile" * 7 + "#青空42"
+PEER_NAMES = ("纸鸢踏浪", "月光漫游", "Étoile", "霜花邮差", "North Wind", "青竹听雨")
 
 
 def render_context():
@@ -76,10 +81,24 @@ def example_history():
             if i < 1:
                 continue
             player.update(championName=("金克丝", "拉克丝", "布隆", "艾希")[i % 4],
-                          riotIdGameName="peer-fixture-not-for-display", riotIdTagline="TEST",
+                          riotIdGameName=f"{PEER_NAMES[i % len(PEER_NAMES)]}{i}",
+                          riotIdTagline=f"例{index:02}{i % 3}",
                           kills=5 + i % 4, deaths=i % 4, assists=i * 2,
                           totalDamageDealtToChampions=None if i % 4 == 0 and (queue != 2400 or i >= 5) else 4800 + i * 1980,
                           totalDamageTaken=5500 + i * 290, goldEarned=9800 + i * 110)
+            if index == 3:
+                if i == 1:
+                    player.pop("riotIdGameName")
+                elif i == 2:
+                    player["riotIdTagline"] = None
+                elif i == 3:
+                    player.update(riotIdGameName=["malformed-fixture"], riotIdTagline="")
+                elif i == 4:
+                    player.update(riotIdGameName="＊＊＊", riotIdTagline="***")
+                elif i == 5:
+                    player.update(riotIdGameName="换行\n名", riotIdTagline="例01")
+                elif i in (6, 7):
+                    player.update(riotIdGameName="重复玩家", riotIdTagline="例42")
         if queue == 1700:
             item["gameMode"] = "CHERRY"
         history.append(item)
@@ -95,8 +114,11 @@ def payloads():
          "highestTier": "EMERALD", "highestRank": "IV", "wins": 31},
     ]}
     history = example_history()
+    riot_ids = {}
+    # CI runs the same fixture script against the base and candidate sources.
+    options = {"match_riot_ids": riot_ids} if "match_riot_ids" in inspect.signature(build_battle_v2).parameters else {}
     battle = {
-        "battle_v2": build_battle_v2({"puuid": "self"}, ranks, history, STATIC),
+        "battle_v2": build_battle_v2({"puuid": "self"}, ranks, history, STATIC, **options),
         "name": NAME, "region": "艾欧尼亚", "source": "live", "level": 163,
         "data_updated_at_ms": 1780000600000, "last_game_time_ms": 1780000015000,
         "history_available": True, "identity_verified": True,
@@ -105,13 +127,32 @@ def payloads():
         yield view, select_battle_view(battle, BattleQueryIntent(view=view), name=NAME), (
             GUIDANCE if view in {"overview", "list"} else ()
         )
-    for mode in ("hextech", "solo", "arena"):
+    for mode in ("hextech", "solo", "aram", "arena", "flex"):
         row = next(row for row in battle["battle_v2"]["rows"] if row["mode"] == mode)
+        match_key = row["platform_id"], row["match_id"]
         detail = select_battle_view(
-            battle, BattleQueryIntent(view="match", mode=mode, match_index=1), name=NAME,
-            match_key=(row["platform_id"], row["match_id"]),
+            battle, BattleQueryIntent(view="match", mode=mode, match_index=1), name=NAME, match_key=match_key,
         )
+        labels = riot_ids.get(match_key, ())
+        detail["view_match_riot_ids"] = labels
         yield "match_" + mode, detail, ()
+        if mode == "hextech":
+            mixed_key = row["platform_id"], "3"
+            mixed = select_battle_view(
+                battle, BattleQueryIntent(view="match", mode=mode, match_index=3), name=NAME, match_key=mixed_key,
+            )
+            yield "match_mixed", {**mixed, "view_match_riot_ids": riot_ids.get(mixed_key, ())}, ()
+            yield "match_long_id", {
+                **detail, "name": LONG_NAME, "view_match_player": LONG_NAME,
+                "view_match_riot_ids": (labels[0], LONG_NAME, *labels[2:]) if labels else (),
+            }, ()
+            yield "match_missing_id", {
+                **detail, "name": "", "view_match_player": "", "view_match_riot_ids": (),
+            }, ()
+            yield "match_historical", {
+                **detail, "source": "snapshot", "is_stale": True, "view_match_riot_ids": (),
+                "snapshot_updated_at": "2026-12-06 12:30:00+08:00",
+            }, ()
 
 
 def latency(samples: list[float]) -> dict:
@@ -190,6 +231,27 @@ async def measure_delivery(iterations: int) -> dict:
         }
 
 
+async def measure_storage() -> dict:
+    game_name, tag = NAME.split("#")
+    basic = profile(gameName=game_name, tagLine=tag, name=NAME, puuid="self",
+                    _resolved_puuid="self", privacy="PUBLIC")
+    ctx = context(upstream(basic, example_history()))
+    ctx.cross_cache = render_context().cross_cache
+    ctx.ensure_db.return_value = object()
+    with patch("services.cross_query_service.upsert_cross_snapshot", new=AsyncMock()) as save:
+        cached = await query_cross(ctx, name=NAME, region=None, output_format="pretty")
+        await asyncio.gather(*_state(ctx).writes)
+    snapshot = save.await_args.kwargs["payload_pretty"]
+    _, live = _state(ctx).data.get(_cache_key(NAME, ""))
+    labels = live.get("_match_riot_ids", {})
+    return {
+        "business_payload_json_bytes": len(JSONResponse(cached).body),
+        "cached_riot_id_projection_json_bytes": len(JSONResponse(list(labels.items())).body),
+        "snapshot_payload_json_bytes": len(JSONResponse(snapshot).body),
+        "snapshot_raw_retained": save.await_args.kwargs["payload_raw"] is not None,
+    }
+
+
 def measure(output: Path, iterations: int):
     output.mkdir(parents=True, exist_ok=True)
     ctx = render_context()
@@ -199,24 +261,34 @@ def measure(output: Path, iterations: int):
         for _ in range(3):
             build_bdu_image_response(ctx, payload, text, annotations)
         elapsed = []
+        cpu_start = time.process_time()
         for _ in range(iterations):
             start = time.perf_counter()
             result = build_bdu_image_response(ctx, payload, text, annotations)
             elapsed.append((time.perf_counter() - start) * 1000)
             if result.status_code != 200:
                 raise RuntimeError(f"No {case} image")
+        cpu_ms = (time.process_time() - cpu_start) * 1000
         (output / f"{case}.png").write_bytes(result.body)
         with Image.open(io.BytesIO(result.body)) as png:
             size = png.size
+            encoding = png.mode
         delivery = image_delivery(result.body, mime_type="image/png", filename="battle-fixture.png")
         envelope = success_envelope(feature="battle", delivery=delivery, meta=battle_meta(payload, canonical=True),
                                     protocol="lol-query.v1", server_request_id="fixture-render-sample")
         report[case] = {
-            **latency(elapsed), "dimensions": size, "png_bytes": len(result.body),
+            **latency(elapsed), "dimensions": size, "png_mode": encoding, "png_bytes": len(result.body),
+            "base64_bytes": 4 * math.ceil(len(result.body) / 3),
             "response_bytes": len(JSONResponse(envelope).body),
+            "cpu_ms_per_render": round(cpu_ms / iterations, 2),
+            "cpu_percent_of_one_core": round(100 * cpu_ms / sum(elapsed), 1),
         }
         print(case, report[case], flush=True)
-    summary = {"views": report, "controlled_match_route": asyncio.run(measure_delivery(min(iterations, 20)))}
+    summary = {
+        "views": report,
+        "controlled_match_route": asyncio.run(measure_delivery(min(iterations, 20))),
+        "storage": asyncio.run(measure_storage()),
+    }
     with contextlib.suppress(ImportError):
         import resource
 

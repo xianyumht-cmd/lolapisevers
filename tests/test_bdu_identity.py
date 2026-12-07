@@ -65,18 +65,36 @@ class BattleIdentityTests(unittest.IsolatedAsyncioTestCase):
             ctx.so1_client.query_summoner.assert_awaited_once()
 
     async def test_shared_presentation_cache_and_no_raw_snapshot(self):
-        ctx = context(upstream())
+        from tests.test_bdu_model import game
+
+        history = [game(index, fields={"puuid": "target"}) for index in (1, 2)]
+        for index, match in enumerate(history, 1):
+            match["participants"][1].update(riotIdGameName=f"FixturePeer{index}", riotIdTagline="TAG")
+        ctx = context(upstream(history=history))
         ctx.ensure_db.return_value = Mock()
         with patch("services.cross_formatter.get_static_lol_data", return_value={}), patch(
             "services.cross_query_service.upsert_cross_snapshot", new=AsyncMock()
         ) as save:
-            data = await query_cross(ctx, name="Fixture#12345", region=None, output_format="pretty")
-            cached = await query_cross(ctx, name="Fixture#12345", region=None, output_format="image")
+            data, image = await asyncio.gather(
+                query_cross(ctx, name="Fixture#12345", region=None, output_format="pretty"),
+                query_cross(ctx, name="Fixture#12345", region=None, output_format="pretty",
+                            image_match_key=("HN1", "1")),
+            )
+            cached = await query_cross(ctx, name="Fixture#12345", region=None, output_format="pretty",
+                                       image_match_key=("HN1", "2"))
+            wrong_server = await query_cross(ctx, name="Fixture#12345", region=None, output_format="pretty",
+                                             image_match_key=("OTHER", "1"))
             if _state(ctx).writes:
                 await asyncio.gather(*list(_state(ctx).writes))
         self.assertTrue(data["identity_verified"])
         self.assertEqual(cached["source"], "cache")
         self.assertLessEqual(cached["cache_expires_in"], 60)
+        self.assertEqual(image["view_match_riot_ids"], ("", "FixturePeer1#TAG", "", "", ""))
+        self.assertEqual(cached["view_match_riot_ids"], ("", "FixturePeer2#TAG", "", "", ""))
+        for payload in (data, wrong_server, save.await_args.kwargs["payload_pretty"]):
+            self.assertNotIn("view_match_riot_ids", payload)
+            self.assertNotIn("_match_riot_ids", payload)
+            self.assertNotIn("FixturePeer", repr(payload))
         ctx.so1_client.query_summoner.assert_awaited_once()
         self.assertIsNone(save.await_args.kwargs["payload_raw"])
 
