@@ -79,6 +79,25 @@ def verified_match_player(game: Any, target_puuid: str) -> Dict[str, Any]:
     return matches[0]
 
 
+MatchRiotIds = dict[tuple[str, str], tuple[str, ...]]
+
+
+def battle_riot_id(game_name: Any, tagline: Any) -> str:
+    """Compose only display fields provided by the authorized match response."""
+    if not isinstance(game_name, str) or not isinstance(tagline, str):
+        return ""
+    if len(game_name) + len(tagline) >= 128 or "#" in game_name or "#" in tagline:
+        return ""
+    if any(unicodedata.category(ch) in {"Cc", "Cs", "Zl", "Zp"}
+           or unicodedata.bidirectional(ch) in {"LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI"}
+           for ch in game_name + tagline):
+        return ""
+    name, tag = game_name.strip(), tagline.strip()
+    if not name.strip("*＊") or not tag.strip("*＊"):
+        return ""
+    return f"{name}#{tag}"
+
+
 def build_cross_pretty(
     name: str,
     region: str,
@@ -88,6 +107,8 @@ def build_cross_pretty(
     errors: List[Dict[str, Any]],
     cache=None,
     logger=None,
+    *,
+    match_riot_ids: MatchRiotIds | None = None,
 ) -> Dict[str, Any]:
     basic_obj = basic if isinstance(basic, dict) else {}
     rank_obj = rank if isinstance(rank, dict) else {}
@@ -228,7 +249,9 @@ def build_cross_pretty(
         "ranked_queues": ranked_queues,
         "last_online_time": format_last_game_activity(last_game_timestamp_ms(basic_obj)),
         "last_game_time_ms": last_game_timestamp_ms(basic_obj),
-        "battle_v2": build_battle_v2(basic_obj, rank_obj, history_list, static_data),
+        "battle_v2": build_battle_v2(
+            basic_obj, rank_obj, history_list, static_data, match_riot_ids=match_riot_ids,
+        ),
         "winrate_recent": f"{winrate}%",
         "avg_kda_recent": avg_kda,
         "recent_matches": recent_matches,
@@ -314,7 +337,7 @@ def _team_share(participants: List[Dict[str, Any]], player: Dict[str, Any],
 
 
 def _normalize_bdu_match(item: Dict[str, Any], player: Dict[str, Any],
-                         static_data: Dict[str, Any]) -> Dict[str, Any]:
+                         static_data: Dict[str, Any], match_riot_ids: MatchRiotIds | None) -> Dict[str, Any]:
     queue_id = _nonnegative(item.get("queueId"))
     mode = _BDU_QUEUES.get(queue_id, "other")
     if item.get("gameMode") == "CHERRY":
@@ -377,8 +400,14 @@ def _normalize_bdu_match(item: Dict[str, Any], player: Dict[str, Any],
         damage = [_metric(p, "totalDamageDealtToChampions") for p in team]
         if row["damage"] is not None and None not in damage:
             row["damage_rank"] = 1 + sum(v > row["damage"] for v in damage)
-    # No other-player Riot IDs, PUUIDs, avatars or account identifiers are
-    # retained. A detailed panel can compare anonymous champion game metrics.
+    # Keep the shared model safe for JSON delivery and snapshot persistence.
+    # The image projection carries only display IDs, in this same roster order.
+    roster = members[:24]
+    if match_riot_ids is not None:
+        labels = tuple(battle_riot_id(p.get("riotIdGameName"), p.get("riotIdTagline"))
+                       if p is not player else "" for p in roster)
+        if any(labels):
+            match_riot_ids[(platform, row["match_id"])] = labels
     row["participants"] = [
         {"champion": _bounded_label(static_data.get("champions", {}).get(
              str(p.get("championID", p.get("championId")))) or p.get("championName")) or "未知英雄",
@@ -387,14 +416,15 @@ def _normalize_bdu_match(item: Dict[str, Any], player: Dict[str, Any],
          "kills": _metric(p, "kills"), "deaths": _metric(p, "deaths"), "assists": _metric(p, "assists"),
          "damage": _metric(p, "totalDamageDealtToChampions"),
          "damage_taken": _metric(p, "totalDamageTaken"), "gold": _metric(p, "goldEarned")}
-        for p in members[:24]
+        for p in roster
     ]
     return row
 
 
 def build_battle_v2(basic: Dict[str, Any], ranked: Dict[str, Any],
-                    history: List[Dict[str, Any]], static_data: Dict[str, Any]) -> Dict[str, Any]:
-    rows = [_normalize_bdu_match(item, verified_match_player(item, basic["puuid"]), static_data)
+                    history: List[Dict[str, Any]], static_data: Dict[str, Any], *,
+                    match_riot_ids: MatchRiotIds | None = None) -> Dict[str, Any]:
+    rows = [_normalize_bdu_match(item, verified_match_player(item, basic["puuid"]), static_data, match_riot_ids)
             for item in history[:15]]
     seen = set()
     for row in rows:

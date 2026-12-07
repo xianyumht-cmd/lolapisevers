@@ -2,11 +2,11 @@
 
 ## BDU-PI — participant identity evidence and match image
 
-The match image shows the verified queried Riot ID in the target row. The
-SO1 archive confirmed both peer ID fields on 150 of 150 raw and mapped
-participants. Provider authorization for relaying peer IDs into QQ groups
-remains unresolved. Champion, team and statistics remain available for
-those participants. See [the sanitized research record](research/SO1_BATTLE_DATA_SCHEMA.md).
+PR #136 displays eligible SO1 peer Riot IDs in the existing match image
+column and highlights the verified queried player. The owner confirmed SO1
+visibility and permitted QQ delivery. Display labels live in the authorized
+match cache and image projection. The shared wire and snapshot fields are
+unchanged. See [the sanitized research record](research/SO1_BATTLE_DATA_SCHEMA.md).
 Production installation and QQ device acceptance remain owner-side.
 
 ## BDU-VQ — visualization quality and delivery efficiency
@@ -16,9 +16,7 @@ lolapi-d41160ce2b0d. The service now has dedicated match, rank, champion,
 performance and mode image layouts, and a lower-cost list encode without
 changing the SBC endpoints, snapshots, or GroupGuard. The PR's comparison
 artifact contains actual synthetic PNGs and transport measurements. Formal
-publication uses the master-only V3 workflow. Device installation, actual
-provider permission to redistribute peer identities, and live load
-acceptance require separate evidence.
+publication uses the master-only V3 workflow. Device installation and live load acceptance require separate evidence.
 
 ## SBC — service boundary and contract governance
 

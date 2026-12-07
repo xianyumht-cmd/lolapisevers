@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 from core.context import AppContext
 from services.service_quality import measured, span
 from services.cross_formatter import (
-    BattleAccessError, BattleIdentityError, build_cross_pretty, validate_battle_identity,
+    BattleAccessError, BattleIdentityError, MatchRiotIds, build_cross_pretty, validate_battle_identity,
 )
 from services.cross_snapshot_service import get_cross_snapshot, upsert_cross_snapshot
 from services.lol_static import (
@@ -291,15 +291,13 @@ async def _recover_history(ctx: AppContext, name: str, region: str, basic: Dict[
 
 
 @measured("query_data")
-async def query_cross(ctx: AppContext, *, name: str, region: Optional[str], output_format: str) -> Dict[str, Any]:
+async def query_cross(ctx: AppContext, *, name: str, region: Optional[str], output_format: str,
+                      image_match_key: tuple[str, str] | None = None) -> Dict[str, Any]:
     _validate_request_name(name)
     region_str = _canonical_region(region)
     state = _state(ctx)
     key = _cache_key(name, region_str)
-    if output_format != "raw":
-        cached = _cached(state, state.data, key, name)
-        if cached is not None:
-            return cached
+    cached = _cached(state, state.data, key, name) if output_format != "raw" else None
 
     async def fetch():
         started = time.monotonic()
@@ -314,11 +312,12 @@ async def query_cross(ctx: AppContext, *, name: str, region: Optional[str], outp
                 raise So1ClientError("so1 match history lookup failed")
             if partial and output_format == "raw":
                 raise RuntimeError("原始战绩暂不可用")
+            match_riot_ids: MatchRiotIds = {}
             with span("parse"):
                 pretty = build_cross_pretty(
                     name=name, region=region_str, basic=basic, rank=rank,
                     history=[] if partial else history, errors=[],
-                    cache=ctx.cross_cache, logger=ctx.logger,
+                    cache=ctx.cross_cache, logger=ctx.logger, match_riot_ids=match_riot_ids,
                 )
             _check_fresh_authorization(state, name, started)
             pretty.update(source="live", is_stale=False, snapshot_updated_at="",
@@ -328,6 +327,9 @@ async def query_cross(ctx: AppContext, *, name: str, region: Optional[str], outp
                 result = await _recover_history(ctx, name, region_str, basic, rank, pretty)
                 _check_fresh_authorization(state, name, started)
                 return result
+            # The existing TTL and revocation policy apply to labels and
+            # stats together. Snapshot writes only receive the shared model.
+            live_payload = {**pretty, "_match_riot_ids": match_riot_ids}
             if output_format == "raw":
                 public_history = deepcopy(history)
                 safe_fields = {"championID", "championId", "championName", "teamId",
@@ -348,8 +350,8 @@ async def query_cross(ctx: AppContext, *, name: str, region: Optional[str], outp
                     "cache_expires_in": 0,
                 }
             else:
-                response = pretty
-            state.data.set(key, (started, pretty))
+                response = live_payload
+            state.data.set(key, (started, live_payload))
             _schedule_static_refresh(ctx, state)
             # Preserve existing persistent retention eligibility; a fresh
             # successful response need not be retained as historical data.
@@ -365,4 +367,10 @@ async def query_cross(ctx: AppContext, *, name: str, region: Optional[str], outp
             logger.warning("battle upstream rejected")
             raise RuntimeError("战绩查询暂不可用") from None
 
-    return await _singleflight(state, ("raw:" if output_format == "raw" else "full:") + key, fetch)
+    result = cached if cached is not None else await _singleflight(
+        state, ("raw:" if output_format == "raw" else "full:") + key, fetch,
+    )
+    match_riot_ids = result.pop("_match_riot_ids", {})
+    if image_match_key is not None and image_match_key in match_riot_ids:
+        result["view_match_riot_ids"] = match_riot_ids[image_match_key]
+    return result

@@ -62,7 +62,9 @@ class BattleModelTests(unittest.TestCase):
             self.assertEqual(sum(isinstance(p[field], str) and bool(p[field])
                                  for game in legacy for p in game["participants"]), 150)
         basic = mapped[LEGACY_BASIC_URL]["data"]
-        pretty = build_cross_pretty("虚构玩家・Étoile#例42", "", basic, {}, legacy, [])
+        image_ids = {}
+        pretty = build_cross_pretty("虚构玩家・Étoile#例42", "", basic, {}, legacy, [],
+                                    match_riot_ids=image_ids)
         self.assertEqual(pretty["name"], "虚构玩家・Étoile#例42")
         rows = pretty["battle_v2"]["rows"]
         self.assertEqual(len(rows), 15)
@@ -70,6 +72,8 @@ class BattleModelTests(unittest.TestCase):
             roster = row["participants"]
             self.assertEqual([p["team"] for p in roster], [100] * 5 + [200] * 5)
             self.assertEqual([p["target"] for p in roster], [True] + [False] * 9)
+            self.assertEqual(image_ids[row["platform_id"], row["match_id"]],
+                             ("",) + ("虚构玩家・Étoile#例42",) * 9)
         serialized = json.dumps(pretty, ensure_ascii=False)
         for internal in ("riotIdGameName", "riotIdTagline", "puuid", "fixture-opponent", "participantId"):
             self.assertNotIn(internal, serialized)

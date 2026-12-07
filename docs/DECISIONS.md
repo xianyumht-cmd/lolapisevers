@@ -276,13 +276,16 @@ Empty slots, missing values and unknown assets have distinct readable
 fallbacks. New views make no blocking or background asset requests. The
 existing overview/list refresh budget remains in place.
 
-The SO1 adapters resolve the queried player through the existing server and
-profile responses. The BDU-PI archive confirmed exact `riotIdGameName` and `riotIdTagline`
-fields in all 150 sampled raw and mapped participants. SO1's published terms
-describe its own use of third-party data. The scope of downstream peer-ID
-disclosure remains unresolved. BDU-PI projects the verified queried Riot ID
-on the target row at render time. See [the SO1 research record](research/SO1_BATTLE_DATA_SCHEMA.md).
-Peer identity-like fields remain outside the shared projection and snapshots.
-The match image retains those rows with champion, observed team, and verified
-metrics. A profile's undocumented visibility value is neither a live-query
-denial condition nor a grant to expose peer identities.
+## 2026-12-07 — BDU-PI uses SO1 peer Riot IDs in match images
+
+The owner confirmed that SO1 normally displays peer Riot IDs and that the
+intended QQ group match images may use them. The recorded owner confirmation
+is the basis for this project decision. Public provider documents and Riot
+developer policy are separate sources. See [the SO1 research record](research/SO1_BATTLE_DATA_SCHEMA.md).
+
+Normalize the game name and tagline from the existing authorized match
+response. Keep one bounded display label per eligible peer with the
+short-lived, revocable match data. Project it only to the selected match
+image. Keep the shared roster and persistent snapshots limited to their
+existing fields. Missing or masked labels leave the participant row intact.
+The queried player's highlight uses the already verified profile.

@@ -79,6 +79,7 @@ class GroupGuardBattleDeliveryTests(unittest.IsolatedAsyncioTestCase):
             name="测试玩家#12345",
             region="艾欧尼亚",
             output_format="pretty",
+            image_match_key=None,
         )
         body = decode(response)
         self.assertEqual(response.status_code, 200)
@@ -269,7 +270,9 @@ class CanonicalBattleQueryTests(unittest.IsolatedAsyncioTestCase):
         filtered = await self.post(parameters={"mode": "hextech", "view": "performance", "region": "HN1"})
         self.assertEqual(filtered.json()["result"]["modes"]["hextech"]["count"], 15)
         self.assertEqual(filtered.json()["meta"]["mode"], "hextech")
-        self.query.assert_awaited_with(unittest.mock.ANY, name="Fixture#12345", region="HN1", output_format="pretty")
+        self.query.assert_awaited_with(
+            unittest.mock.ANY, name="Fixture#12345", region="HN1", output_format="pretty", image_match_key=None,
+        )
 
     async def test_legacy_and_canonical_share_data_and_text_projection(self):
         prior = await self.client.post("/api/v1/groupguard/query", json={
