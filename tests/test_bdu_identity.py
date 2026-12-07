@@ -182,6 +182,18 @@ class BattleIdentityTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(data["identity_verified"])
                 self.assertEqual(data["battle_v2"]["summary"]["count"], 1)
                 self.assertEqual(data["battle_v2"]["rows"][0]["match_id"], "1")
+                image_data = await query_cross(ctx, name="Fixture#12345", region=None, output_format="image")
+                from services.battle_delivery import BattleQueryIntent, select_battle_view, format_battle_view_text
+                from renderers.cross_image import build_bdu_image_response
+                view = select_battle_view(image_data, BattleQueryIntent(), name="Fixture#12345")
+                image = build_bdu_image_response(ctx, view, format_battle_view_text(view))
+                self.assertEqual(image.status_code, 200)
+                self.assertEqual(image.media_type, "image/png")
+                self.assertTrue(bytes(image.body).startswith(b"\x89PNG\r\n\x1a\n"))
+                raw = await query_cross(ctx, name="Fixture#12345", region=None, output_format="raw")
+                self.assertEqual(raw["history"][0]["gameId"], 1)
+                self.assertEqual(raw["history"][0]["participants"][0]["puuid"], "target")
+                self.assertNotIn("puuid", raw["history"][0]["participants"][1])
                 ctx.ensure_db.assert_not_called()
 
     async def test_explicit_failed_history_with_embedded_data_is_not_delivered(self):
@@ -208,3 +220,15 @@ class BattleIdentityTests(unittest.IsolatedAsyncioTestCase):
             read.assert_not_awaited()
         self.assertFalse(result["history_available"])
         self.assertFalse(result["is_stale"])
+
+
+    async def test_live_time_metadata_does_not_change_timestamp(self):
+        for value in ("PUBLIC", "PRIVATE", "UNKNOWN", None):
+            ctx = context(upstream())
+            ctx.so1_client.query_profile = AsyncMock(return_value=profile(
+                privacy=value, lastGameDate=1780000000000
+            ))
+            result = await query_cross_time(ctx, name="Fixture#12345", region=None)
+            self.assertEqual(result["last_game_time_ms"], 1780000000000)
+            ctx.so1_client.query_summoner.assert_not_awaited()
+            ctx.ensure_db.assert_not_called()

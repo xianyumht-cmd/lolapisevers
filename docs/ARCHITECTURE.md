@@ -77,22 +77,27 @@ core/storage_paths.py is the common path registry for local runtime defaults, de
 
 GroupGuard sends the same `feature=battle` envelope, with `name` and optional
 `query_tail` / `battle_context`; old `name/region` requests are still accepted.
-The server owns the grammar, explicit public-access gate, resolution/overview/
-participant identity checks and all statistics. The legacy direct API retains
+The server owns the grammar, resolution/overview/participant identity checks
+and statistics. Live response status is determined by the upstream contract,
+not an undocumented profile metadata enum. Upstream access and applicable
+data-use restrictions remain authoritative. The legacy direct API retains
 its ten-row projection; group delivery uses the versioned 15-row model.
 Non-target participant account identifiers are excluded from detailed output;
 the direct raw envelope is intentionally narrowed to known anonymous peer
-metrics. Other players' private data is not exposed.
+metrics. This does not grant new upstream access or permission to disclose
+restricted data.
 
 `server_info` resolves server/PUUID, followed by the existing overview and match
 analysis requests. The pure activity-only path skips match analysis. Group
 views share at-most-60-second data and at-most-30-second activity caches,
 bounded per-app singleflight (64 in-flight keys), at most 128 entries per data
 cache and per-name revocation across region aliases. Explicit refusal does not
-cause account rotation or snapshot fallback. An overview that confirms current
-public access may combine fresh profile data with a recent identity-bound
-snapshot only after a typed recoverable history transport failure. Unknown or
-old unbound snapshots cannot authorize a result. On other history failures,
+cause account rotation or snapshot fallback. The compatibility correction
+does not extend historical storage/reuse: the existing PUBLIC metadata
+admission rule and identity binding remain prerequisites for snapshot
+writes/recovery, and a typed transient history error is required for recovery.
+Other live responses do not enter persistent history. Unknown or old unbound
+snapshots cannot authorize a result. On other history failures,
 normal refusal/failure semantics apply. Snapshot persistence is optional,
 bounded to 8 in-flight writers, pretty-only, and retains all existing DLM
 admission/retention limits. Historical reads check both the DB row age and
