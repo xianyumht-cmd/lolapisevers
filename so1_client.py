@@ -205,14 +205,23 @@ def _legacy_target_participant(
         value = _int_value(damage.get("toChampions"))
         if value is not None:
             target["totalDamageDealtToChampions"] = value
+        share = damage.get("share")
+        if isinstance(share, (int, float)) and not isinstance(share, bool):
+            target["damageShare"] = share
         gold = self_obj.get("gold") if isinstance(self_obj.get("gold"), dict) else {}
         value = _int_value(gold.get("earned"))
         if value is not None:
             target["goldEarned"] = value
+        share = gold.get("share")
+        if isinstance(share, (int, float)) and not isinstance(share, bool):
+            target["goldShare"] = share
         vision = self_obj.get("vision") if isinstance(self_obj.get("vision"), dict) else {}
         value = _int_value(vision.get("score"))
         if value is not None:
             target["visionScore"] = value
+        participation = self_obj.get("killParticipation")
+        if isinstance(participation, (int, float)) and not isinstance(participation, bool):
+            target["killParticipation"] = participation
     if isinstance(item.get("win"), bool):
         target["win"] = item["win"]
     return target

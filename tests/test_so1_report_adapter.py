@@ -41,7 +41,9 @@ def legacy_report():
                       "secondaryTreeId": 8400, "subPerkIds": [8444, 8242]},
             "kda": {"kills": 8, "deaths": 2, "assists": 6},
             "cs": {"minions": 200, "neutral": 4},
-            "damage": {"toChampions": 25000}, "gold": {"earned": 14000},
+            "killParticipation": 61.4,
+            "damage": {"toChampions": 25000, "share": 15.1},
+            "gold": {"earned": 14000, "share": 18.3},
             "vision": {"score": 24},
         },
         "players": [
@@ -86,6 +88,9 @@ class So1ReportAdapterTests(unittest.TestCase):
         self.assertEqual(row["match_id"], "900000000001")
         self.assertEqual((row["kills"], row["deaths"], row["assists"]), (8, 2, 6))
         self.assertTrue(row["win"])
+        self.assertEqual(row["kp"], 61.4)
+        self.assertEqual(row["damage_share"], 15.1)
+        self.assertEqual(row["gold_share"], 18.3)
         self.assertEqual(len(row["participants"]), 10)
         self.assertTrue(row["participants"][0]["target"])
 
