@@ -1,5 +1,28 @@
 # Project state
 
+## 2026-12-29 — SO1 upstream /api/* migration hotfix (local, not pushed)
+
+The upstream `r1.lolso1.com` retired the signed `/user/login`, `/user/me` and
+`/league/player/*` routes (all returned HTTP 404 `not_found` after
+2026-12-29 02:30 local). Battle queries failed in `So1PureClient` with
+`so1 query rejected`, and GroupGuard surfaced the generic
+`QUERY_UPSTREAM_UNAVAILABLE` fallback.
+
+The pure client now uses the new cookie-session REST API discovered from live
+traffic (`POST /api/sessions`, `GET /api/users/me`,
+`POST /api/league/players/resolve`, `POST /api/league/players/report`,
+`GET /api/subscriptions?projectCode=league`). `report` is adapted into the
+established legacy raw payload by `build_legacy_payload_from_report` so
+downstream validation, `battle_v2` normalization, snapshots, text and image
+delivery stay unchanged. Account-scoped rejections (`membership_expired`,
+quota/credential failures) cool down only that pooled account and retry the
+next one; global upstream rejections still do not rotate accounts.
+
+Verified 2026-12-29 with pooled accounts: `混子星球国王#15027` and
+`轻声漫语#19732` return 20 matches and 15 `battle_v2` rows; offline adapter
+and failover regressions added in `tests/test_so1_report_adapter.py`.
+Installed locally in `D:\project2\lolapisevers` only; no GitHub sync.
+
 ## BDU-PI — participant identity evidence and match image
 
 PR #136 displays eligible SO1 peer Riot IDs in the existing match image

@@ -31,7 +31,7 @@ class FakePage:
                 "title": "搜联盟",
                 "text": "normal application content",
             }
-        if "r1.lolso1.com/user/me" in script:
+        if "r1.lolso1.com/api/users/me" in script:
             if self.client.authenticated:
                 return {
                     "status": 200,

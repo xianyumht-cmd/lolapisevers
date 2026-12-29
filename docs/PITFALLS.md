@@ -238,3 +238,21 @@ PNG size. The fast octree pass met the list budget on the same fixture.
 Maintain readable text and acceptable icon colors when changing quantization.
 Treat an empty item slot, unknown metadata, missing metrics, and zero as
 separate cases. Do not apply a two-team layout to Arena.
+
+## SO1 — retired signed routes look like a transient outage
+
+- Symptom: every battle query returned `so1 query rejected` and GroupGuard
+  displayed `QUERY_UPSTREAM_UNAVAILABLE`, while `/health` reported
+  `so1_session=down, reason=upstream_unavailable`.
+- Cause: on 2026-12-29 the So1 web app migrated from signed
+  `/user/login`, `/user/me`, `/league/player/*` routes to cookie-session
+  `/api/sessions`, `/api/users/me`, `/api/league/players/resolve` and
+  `/api/league/players/report`. The old routes returned HTTP 404 route-not-found,
+  and the pure client logged every `So1ClientError` as a bare
+  "so1 query rejected" without the HTTP status or error code.
+- Prevention: verify the current frontend network traffic or its JS client
+  contract before treating a sustained So1 rejection as a data-source outage.
+  Log only the safe error code/status (never credentials); keep account-scoped
+  membership/quota rejections separate from global upstream rejections so
+  pooled-account failover can skip exhausted accounts without retrying a
+  global refusal.
