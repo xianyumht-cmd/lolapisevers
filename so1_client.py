@@ -271,7 +271,22 @@ def build_legacy_payload_from_report(
         level = _int_value(candidate_obj.get("level"))
     if level is not None:
         basic["level"] = level
-    stamp = iso_timestamp_ms(profile.get("lastGameAt")) or iso_timestamp_ms(candidate_obj.get("lastGameAt"))
+    matches_obj = report_obj.get("matches") if isinstance(report_obj.get("matches"), dict) else {}
+    raw_items = matches_obj.get("items") if isinstance(matches_obj.get("items"), list) else []
+    match_stamps = [
+        iso_timestamp_ms(item.get("playedAt"))
+        for item in raw_items if isinstance(item, dict)
+    ]
+    latest_match_ms = max((value for value in match_stamps if value is not None), default=None)
+    stamp = max(
+        (
+            value for value in (
+                iso_timestamp_ms(profile.get("lastGameAt")),
+                latest_match_ms,
+            ) if value is not None
+        ),
+        default=None,
+    )
     if stamp is not None:
         basic["lastGameDate"] = stamp
     if isinstance(profile.get("lastGameAt"), str) and profile.get("lastGameAt"):
@@ -304,8 +319,6 @@ def build_legacy_payload_from_report(
             queue["previousSeasonEndTier"] = previous
         queues.append(queue)
 
-    matches_obj = report_obj.get("matches") if isinstance(report_obj.get("matches"), dict) else {}
-    raw_items = matches_obj.get("items") if isinstance(matches_obj.get("items"), list) else []
     history: list[Dict[str, Any]] = []
     seen_games: set[str] = set()
     for item in raw_items:

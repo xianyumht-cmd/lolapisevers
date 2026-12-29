@@ -20,7 +20,7 @@ def legacy_report():
         "puuid": "self-puuid", "serverId": "HN1", "serverName": "艾欧尼亚",
         "gameName": "Fixture", "tagLine": "12345", "riotId": "Fixture#12345",
         "profileIconId": 7, "level": 30, "privacy": "PUBLIC",
-        "lastGameAt": "2026-12-29T11:00:00.000Z",
+        "lastGameAt": "2026-12-28T00:00:00.000Z",
     }
     resolve = {
         "resolved": True, "puuid": "self-puuid", "gameName": "Fixture",
@@ -76,6 +76,8 @@ class So1ReportAdapterTests(unittest.TestCase):
         raw = build_legacy_payload_from_report(report, resolve, candidate)
         self.assertTrue(raw[LEGACY_BASIC_URL]["success"])
         self.assertEqual(raw[LEGACY_BASIC_URL]["data"]["_resolved_server_id"], "HN1")
+        self.assertEqual(raw[LEGACY_BASIC_URL]["data"]["lastGameDate"],
+                         1798538400000)  # 2026-12-29T10:00:00Z from the newest match
         history = raw[LEGACY_HISTORY_URL]["data"]
         self.assertEqual(len(history), 1)
         self.assertEqual(len(history[0]["participants"]), 10)
