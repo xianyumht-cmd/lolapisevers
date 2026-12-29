@@ -33,6 +33,7 @@ import json
 import os
 import tempfile
 import time
+from datetime import datetime, timedelta, timezone
 from http.cookiejar import Cookie
 from typing import Any, Dict, Optional
 
@@ -147,8 +148,21 @@ class So1PureClient(So1Client):
     def _account_available(self, acc: Dict[str, str]) -> bool:
         return float(self._account_cooldown_until.get(acc["username"], 0.0)) <= time.monotonic()
 
-    def _mark_account_unavailable(self, acc: Dict[str, str]) -> None:
-        self._account_cooldown_until[acc["username"]] = time.monotonic() + self.ACCOUNT_COOLDOWN_SECONDS
+    def _mark_account_unavailable(self, acc: Dict[str, str], code: str = "") -> None:
+        seconds = self.ACCOUNT_COOLDOWN_SECONDS
+        if code in {
+            "membership_expired", "quota_exhausted", "insufficient_quota",
+            "free_quota_exhausted",
+        }:
+            # The free daily quota resets at 16:00 UTC (00:00 Asia/Shanghai).
+            now_utc = datetime.now(timezone.utc)
+            reset = now_utc.replace(hour=16, minute=0, second=0, microsecond=0)
+            if reset <= now_utc:
+                reset += timedelta(days=1)
+            seconds = max(300.0, (reset - now_utc).total_seconds() + 120.0)
+        elif code == "invalid_credentials":
+            seconds = 86_400.0
+        self._account_cooldown_until[acc["username"]] = time.monotonic() + seconds
 
     async def _run_with_accounts(self, operation, *args):
         last_error: Optional[So1ClientError] = None
@@ -165,7 +179,7 @@ class So1PureClient(So1Client):
                         "so1 account unavailable user=%s code=%s",
                         acc["username"], exc.code or "unknown",
                     )
-                    self._mark_account_unavailable(acc)
+                    self._mark_account_unavailable(acc, exc.code)
                     last_error = exc
                     continue
                 raise
