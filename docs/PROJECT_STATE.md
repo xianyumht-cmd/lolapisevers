@@ -1,5 +1,14 @@
 # Project state
 
+## 2027-01-01 — WeGame 战绩兜底 provider（待 PR 发布，本机由 owner 手动升级）
+
+新增 `services/wegame_gateway_client.py`，把已登录 WeGame 机器的 LOL 助手网关作为 So1 查战绩失败时的可选兜底：
+So1 `query_summoner` 抛异常或返回不可用的战绩载荷时调用网关 `/wegame/cross_raw`，返回现有 `consume_cross_raw` / `validate_battle_identity` 可消费的 legacy 三键结构；So1 成功（含 `privacy=PRIVATE` 与可恢复的部分历史失败）时不访问网关。`query_profile` 同步覆盖。
+
+配置 `WEGAME_GATEWAY_URL` / `WEGAME_GATEWAY_TOKEN` / `WEGAME_GATEWAY_TIMEOUT` / `WEGAME_FALLBACK_TIMEOUT` 已进入 `core/config.py`、`ops/app_env.example.ps1`、6178 主配置 WebUI 字段与管理 API；URL 为空默认关闭，启用 URL 时必须配置 Token。WeGame 回退结果带 `_resolved_provider=wegame` 标记，不写入 So1 历史快照。
+
+任务分支 `feat/wegame-battle-fallback-20270101`，基于生产线 `fix/so1-api-20261229`（`48c7e2d`，包含 4 个 SO1 上游迁移修复提交）并入最新 master。本地 710 tests 通过；待 PR 合入 master 后由 V3 workflow 产出可供更新器消费的 Release，本机 `D:\project2\lolapisevers` 的安装升级由 owner 手动触发。
+
 ## BDU-PI — participant identity evidence and match image
 
 PR #136 displays eligible SO1 peer Riot IDs in the existing match image

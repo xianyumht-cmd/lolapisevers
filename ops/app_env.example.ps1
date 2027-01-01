@@ -74,6 +74,14 @@ $env:SO1_HEADLESS = "1"
 $env:SO1_TIMEOUT_MS = "20000"
 $env:SO1_MAX_CONCURRENT_PAGES = "2"
 
+# WeGame battle-history fallback (optional; leave URL empty to disable).
+# The gateway runs on a Windows machine with a logged-in WeGame client.
+# A non-empty URL requires WEGAME_GATEWAY_TOKEN; keep the real token local.
+$env:WEGAME_GATEWAY_URL = ""
+$env:WEGAME_GATEWAY_TOKEN = ""
+$env:WEGAME_GATEWAY_TIMEOUT = "60"
+$env:WEGAME_FALLBACK_TIMEOUT = "45"
+
 # Playwright
 # Keep Chromium inside the project directory if you want a portable runtime.
 $env:PLAYWRIGHT_BROWSERS_PATH = "D:\project2\lolapisevers\ms-playwright"

@@ -61,6 +61,8 @@ class ControlUiConfigurationTests(unittest.TestCase):
         script = (ASSET_DIRECTORY / "configuration.js").read_text(encoding="utf-8")
         self.assertIn("so1ConfigStatus", render_main_config_page())
         self.assertIn("so1_config_status", script)
+        self.assertIn("wegameConfigStatus", render_main_config_page())
+        self.assertIn("wegame_config_status", script)
         for endpoint in (
             "/admin/main-config",
             "/admin/lanzou-config",

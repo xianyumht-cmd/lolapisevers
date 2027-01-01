@@ -262,6 +262,13 @@
     setText('so1ConfigStatus', so1
       ? `SO1 配置（只读，非运行态）：${modes[so1.mode] || '未知'} · ${sources[so1.source] || '未知来源'} · 额外账号凭据${so1.accounts_configured ? '已配置' : '未配置'}`
       : 'SO1 配置状态不可用');
+    const wegame = data?.wegame_config_status;
+    const wegameState = wegame?.url_state === 'invalid'
+      ? '地址无效'
+      : (wegame?.ready ? '已启用' : (wegame?.enabled ? '已配置地址但缺少 Token' : '未启用'));
+    setText('wegameConfigStatus', wegame
+      ? `WeGame 战绩兜底（只读，非运行态）：${wegameState} · ${wegame.url || '未设置地址'} · 网关 Token${wegame.token_configured ? '已配置' : '未配置'} · 网关超时 ${wegame.gateway_timeout}s · 兜底总超时 ${wegame.fallback_timeout}s · ${sources[wegame.source] || '未知来源'}`
+      : 'WeGame 战绩兜底配置状态不可用');
   }
 
   async function loadMainConfig() {

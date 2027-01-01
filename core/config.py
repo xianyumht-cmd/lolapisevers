@@ -1,5 +1,6 @@
 import os
 from dataclasses import dataclass
+from urllib.parse import urlsplit, urlunsplit
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,10 @@ class AppConfig:
     so1_headless: bool
     so1_timeout_ms: int
     so1_transport: str = "playwright"
+    wegame_gateway_url: str = ""
+    wegame_gateway_token: str = ""
+    wegame_gateway_timeout: int = 60
+    wegame_fallback_timeout: int = 45
 
     @property
     def db_config(self) -> dict:
@@ -67,6 +72,32 @@ def normalize_so1_transport(value: str | None) -> str:
     return transport
 
 
+def normalize_wegame_gateway_url(value: str | None) -> str:
+    """Return an empty disabled URL or a normalized http(s) gateway base URL."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if len(text) > 512 or any(char.isspace() for char in text):
+        raise ValueError("WEGAME_GATEWAY_URL 必须是有效的 http(s) 基础地址")
+    try:
+        parts = urlsplit(text)
+        parts.port  # Raises ValueError for an invalid port.
+    except ValueError:
+        raise ValueError("WEGAME_GATEWAY_URL 必须是有效的 http(s) 基础地址") from None
+    if (
+        parts.scheme.lower() not in {"http", "https"}
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+        or parts.query
+        or parts.fragment
+    ):
+        raise ValueError(
+            "WEGAME_GATEWAY_URL 必须是 http(s) 基础地址，且不能包含凭据、查询串或片段"
+        )
+    return urlunsplit((parts.scheme.lower(), parts.netloc, parts.path.rstrip("/"), "", ""))
+
+
 def load_config() -> AppConfig:
     errors: list[str] = []
     app_port = _bounded_int("APP_PORT", 5001, 1, 65535, errors)
@@ -76,6 +107,16 @@ def load_config() -> AppConfig:
     mysql_port = _bounded_int("MYSQL_PORT", 3306, 1, 65535, errors)
     so1_timeout_ms = _bounded_int("SO1_TIMEOUT_MS", 20000, 1000, 300000, errors)
     so1_headless = _strict_bool("SO1_HEADLESS", True, errors)
+    try:
+        wegame_gateway_url = normalize_wegame_gateway_url(os.getenv("WEGAME_GATEWAY_URL"))
+    except ValueError as exc:
+        errors.append(str(exc))
+        wegame_gateway_url = ""
+    wegame_gateway_token = str(os.getenv("WEGAME_GATEWAY_TOKEN") or "").strip()
+    if wegame_gateway_url and not wegame_gateway_token:
+        errors.append("WEGAME_GATEWAY_TOKEN 在启用 WEGAME_GATEWAY_URL 时必须配置")
+    wegame_gateway_timeout = _bounded_int("WEGAME_GATEWAY_TIMEOUT", 60, 1, 300, errors)
+    wegame_fallback_timeout = _bounded_int("WEGAME_FALLBACK_TIMEOUT", 45, 1, 300, errors)
     if errors:
         raise ValueError("配置错误：" + "；".join(errors))
     return AppConfig(
@@ -102,4 +143,8 @@ def load_config() -> AppConfig:
         so1_headless=so1_headless,
         so1_timeout_ms=so1_timeout_ms,
         so1_transport=normalize_so1_transport(os.getenv("SO1_TRANSPORT")),
+        wegame_gateway_url=wegame_gateway_url,
+        wegame_gateway_token=wegame_gateway_token,
+        wegame_gateway_timeout=wegame_gateway_timeout,
+        wegame_fallback_timeout=wegame_fallback_timeout,
     )

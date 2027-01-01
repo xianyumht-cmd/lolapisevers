@@ -85,10 +85,19 @@ $env:SO1_HEADLESS = "1"
 $env:SO1_TIMEOUT_MS = "20000"
 $env:SO1_MAX_CONCURRENT_PAGES = "2"
 
+# WeGame 战绩兜底（可选；WEGAME_GATEWAY_URL 留空即关闭）
+# 网关运行在已登录 WeGame 的 Windows 机器上；非本机地址必须同时配置 Token。
+$env:WEGAME_GATEWAY_URL = ""
+$env:WEGAME_GATEWAY_TOKEN = ""
+$env:WEGAME_GATEWAY_TIMEOUT = "60"
+$env:WEGAME_FALLBACK_TIMEOUT = "45"
+
 # 主 API
 $env:APP_HOST = "0.0.0.0"
 $env:APP_PORT = "5001"
 ```
+
+`WEGAME_GATEWAY_URL` 配置后，So1 查战绩抛错或返回不可用的战绩载荷时，会回退调用 WeGame 网关的 `/wegame/cross_raw`，并把结果投影回现有 So1 raw 结构；So1 成功时不访问 WeGame。回退结果带来源标记，不写入 So1 的历史快照。默认关闭（URL 为空）。
 
 6178 蓝奏监控自身配置使用：
 
