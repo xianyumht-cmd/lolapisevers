@@ -1,5 +1,11 @@
 # Technical decisions
 
+## 2027-01-01 — 临时限定 pip-audit 例外：Pillow CVE-2026-137940
+
+- Decision: 在 Pillow 13.1.0 发布前，`tests.yml` 与 V3 构建 workflow 的 `pip_audit --strict` 仅对 `CVE-2026-137940` 增加 `--ignore-vuln`；其余依赖审计保持严格。
+- Reasons: 当前 PyPI 最新 Pillow 仍是 13.0.0，13.1.0 尚未发布。NVD 描述该漏洞位于 `ImageMath` 的 `DIV_I`/`MOD_I` 整数除法/取模。仓库代码没有导入 `ImageMath`，也不使用这两个操作符，当前不可达。
+- Consequences: 一旦 Pillow 13.1.0（或更高修复版）可用，应升级 `requirements.txt` 并移除两处 `--ignore-vuln`。若未来引入 `ImageMath` 除法/取模，必须先升级 Pillow。
+
 ## 2027-01-01 — WeGame 作为 So1 查战绩失败时的可选兜底 provider
 
 - Decision: 保留 So1 为主 provider；仅当 So1 战绩查询抛异常或返回不可用战绩载荷时，调用已登录 WeGame 机器的 LOL 助手网关 `/wegame/cross_raw`，把结果投影为现有 legacy basic/ranked/history 三键结构。`query_profile` 使用 `/wegame/basic` 做同类兜底。`WEGAME_GATEWAY_URL` 为空时完全不改变现有行为。
