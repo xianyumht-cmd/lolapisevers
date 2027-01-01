@@ -9,6 +9,30 @@ So1 `query_summoner` 抛异常或返回不可用的战绩载荷时调用网关 `
 
 任务分支 `feat/wegame-battle-fallback-20270101`，基于生产线 `fix/so1-api-20261229`（`48c7e2d`，包含 4 个 SO1 上游迁移修复提交）并入最新 master。本地 710 tests 通过；待 PR 合入 master 后由 V3 workflow 产出可供更新器消费的 Release，本机 `D:\project2\lolapisevers` 的安装升级由 owner 手动触发。
 
+## 2026-12-29 — SO1 upstream /api/* migration hotfix (local, not pushed)
+
+The upstream `r1.lolso1.com` retired the signed `/user/login`, `/user/me` and
+`/league/player/*` routes (all returned HTTP 404 `not_found` after
+2026-12-29 02:30 local). Battle queries failed in `So1PureClient` with
+`so1 query rejected`, and GroupGuard surfaced the generic
+`QUERY_UPSTREAM_UNAVAILABLE` fallback.
+
+The pure client now uses the new cookie-session REST API discovered from live
+traffic (`POST /api/sessions`, `GET /api/users/me`,
+`POST /api/league/players/resolve`, `POST /api/league/players/report`,
+`GET /api/subscriptions?projectCode=league`). `report` is adapted into the
+established legacy raw payload by `build_legacy_payload_from_report` so
+downstream validation, `battle_v2` normalization, snapshots, text and image
+delivery stay unchanged. Account-scoped rejections (`membership_expired`,
+quota/credential failures) cool down only that pooled account and retry the
+next one; global upstream rejections still do not rotate accounts.
+
+Verified 2026-12-29 with pooled accounts: `混子星球国王#15027` and
+`轻声漫语#19732` return 20 matches and 15 `battle_v2` rows; offline adapter
+and failover regressions added in `tests/test_so1_report_adapter.py`.
+Installed locally in `D:\project2\lolapisevers`; now included with the
+WeGame fallback branch for GitHub release sync.
+
 ## BDU-PI — participant identity evidence and match image
 
 PR #136 displays eligible SO1 peer Riot IDs in the existing match image

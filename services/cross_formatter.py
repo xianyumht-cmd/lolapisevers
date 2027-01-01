@@ -400,6 +400,20 @@ def _normalize_bdu_match(item: Dict[str, Any], player: Dict[str, Any],
         damage = [_metric(p, "totalDamageDealtToChampions") for p in team]
         if row["damage"] is not None and None not in damage:
             row["damage_rank"] = 1 + sum(v > row["damage"] for v in damage)
+    # The migrated /api report pre-computes these shares for the queried
+    # player even though it no longer returns every teammate's raw stats.
+    # Use them only for ordinary two-team modes; Arena/unknown modes must stay
+    # missing rather than inheriting a different denominator.
+    if mode in {"solo", "flex", "hextech", "aram"}:
+        if row["kp"] is None and type(player.get("killParticipation")) in (int, float) \
+                and 0 <= player.get("killParticipation") <= 100:
+            row["kp"] = round(float(player["killParticipation"]), 2)
+        if row["damage_share"] is None and type(player.get("damageShare")) in (int, float) \
+                and 0 <= player.get("damageShare") <= 100:
+            row["damage_share"] = round(float(player["damageShare"]), 2)
+        if row["gold_share"] is None and type(player.get("goldShare")) in (int, float) \
+                and 0 <= player.get("goldShare") <= 100:
+            row["gold_share"] = round(float(player["goldShare"]), 2)
     # Keep the shared model safe for JSON delivery and snapshot persistence.
     # The image projection carries only display IDs, in this same roster order.
     roster = members[:24]

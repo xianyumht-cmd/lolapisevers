@@ -127,19 +127,31 @@ class PureSafetyTests(unittest.IsolatedAsyncioTestCase):
             await self.client.init_browser()
             login.assert_awaited_once_with(self.client._accounts[0])
 
-    async def test_profile_only_uses_two_player_requests(self):
+    async def test_profile_uses_new_resolve_endpoint(self):
         responses = [
-            {"errCode": "0000", "data": {"puuid": "fixture", "serverId": "HN1"}},
-            {"errCode": "0000", "data": {"base": {"puuid": "fixture", "gameName": "Fixture",
-                "tagLine": "12345", "privacy": "PUBLIC"}}},
+            {
+                "resolved": True,
+                "puuid": "fixture",
+                "gameName": "Fixture",
+                "tagLine": "12345",
+                "riotId": "Fixture#12345",
+                "recommendedServerId": "HN1",
+                "candidates": [{
+                    "serverId": "HN1", "serverName": "艾欧尼亚",
+                    "level": 10, "profileIconId": 7,
+                }],
+            },
         ]
         with patch.object(self.client, "_ensure_login", new=AsyncMock(return_value=())), patch.object(
             self.client, "_post", new=AsyncMock(side_effect=responses)
         ) as post:
             result = await self.client.query_profile("Fixture#12345")
         self.assertEqual(result["_resolved_puuid"], "fixture")
+        self.assertEqual(result["_resolved_server_id"], "HN1")
         self.assertEqual([call.args[1] for call in post.await_args_list],
-                         ["/league/player/server_info", "/league/player/overview"])
+                         ["/api/league/players/resolve"])
+        self.assertEqual(post.await_args_list[0].args[2],
+                         {"gameName": "Fixture", "tagLine": "12345"})
 
     async def test_query_rejection_does_not_rotate_to_another_account(self):
         with patch.object(self.client, "_query_with_account", new_callable=AsyncMock,
