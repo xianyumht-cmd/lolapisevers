@@ -75,11 +75,11 @@ try {
         throw "Generated build-info does not attest the clean target commit."
     }
     if (
-        [int]$buildInfo.source_manifest.file_count -ne 121 -or
-        @($buildInfo.source_manifest.files).Count -ne 121 -or
+        [int]$buildInfo.source_manifest.file_count -ne 122 -or
+        @($buildInfo.source_manifest.files).Count -ne 122 -or
         $buildInfo.source_manifest.tracked_runtime_dirty -ne $false
     ) {
-        throw "Generated build-info must contain 121 clean runtime source entries."
+        throw "Generated build-info must contain 122 clean runtime source entries."
     }
     $serviceEntry = @(
         $buildInfo.source_manifest.files |
