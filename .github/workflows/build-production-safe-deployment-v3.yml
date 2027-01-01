@@ -99,7 +99,10 @@ jobs:
 
       - name: Audit target dependency set
         shell: pwsh
-        run: python -m pip_audit -r candidate-v3/requirements.txt --strict
+        # Temporary scoped exception until Pillow 13.1.0 is published.
+        # CVE-2026-137940 is reachable only through ImageMath DIV_I/MOD_I;
+        # lolapisevers does not import ImageMath or use those operators.
+        run: python -m pip_audit -r candidate-v3/requirements.txt --strict --ignore-vuln CVE-2026-137940
 
       - name: Build V3 immutable offline deployment package
         shell: powershell
@@ -227,10 +230,10 @@ jobs:
             throw "V3 payload build-info does not attest a clean 40-character target commit."
           }
           if (
-            [int]$buildInfo.source_manifest.file_count -ne 121 -or
-            @($buildInfo.source_manifest.files).Count -ne 121
+            [int]$buildInfo.source_manifest.file_count -ne 122 -or
+            @($buildInfo.source_manifest.files).Count -ne 122
           ) {
-            throw "V3 payload build-info must contain exactly 121 runtime source entries."
+            throw "V3 payload build-info must contain exactly 122 runtime source entries."
           }
           $buildInfoManifestEntry = @(
             $manifest.files |

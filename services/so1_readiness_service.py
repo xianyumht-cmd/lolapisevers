@@ -159,7 +159,7 @@ async def _user_me_payload(page: Any) -> Dict[str, Any]:
     value = await page.evaluate(
         """async () => {
             try {
-                const res = await fetch('https://r1.lolso1.com/user/me', {
+                const res = await fetch('https://r1.lolso1.com/api/users/me', {
                     method: 'GET',
                     credentials: 'include',
                     cache: 'no-store'
@@ -179,9 +179,20 @@ def _classify_user_me(payload: Dict[str, Any]) -> tuple[bool, str]:
     data = payload.get("data")
     data = data if isinstance(data, dict) else {}
     err_code = str(data.get("errCode") or data.get("code") or "").upper()
+    error_obj = data.get("error") if isinstance(data.get("error"), dict) else {}
+    if error_obj:
+        err_code = str(error_obj.get("code") or err_code).upper()
     user_data = data.get("data")
     user_data = user_data if isinstance(user_data, dict) else {}
 
+    # New /api/users/me returns the user object directly on 200.
+    if (
+        status == 200
+        and not error_obj
+        and err_code not in {"ERR_UNAUTHORIZED", "UNAUTHORIZED", "NOT_LOGIN", "LOGIN_REQUIRED"}
+        and (str(data.get("username") or "").strip() or str(data.get("id") or "").strip())
+    ):
+        return True, "authenticated"
     if err_code in {"0000", "0"} and str(user_data.get("username") or "").strip():
         return True, "authenticated"
     if status in {401, 403}:

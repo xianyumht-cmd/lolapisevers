@@ -203,4 +203,7 @@ jobs:
           python -m pip install pip-audit
 
       - name: Audit dependency set
-        run: python -m pip_audit --strict
+        # Temporary scoped exception until Pillow 13.1.0 is published.
+        # CVE-2026-137940 is reachable only through ImageMath DIV_I/MOD_I;
+        # lolapisevers does not import ImageMath or use those operators.
+        run: python -m pip_audit --strict --ignore-vuln CVE-2026-137940

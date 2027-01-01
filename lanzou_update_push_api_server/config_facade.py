@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from core.config import normalize_so1_transport
+from core.config import normalize_so1_transport, normalize_wegame_gateway_url
 
 from . import management
 
@@ -147,10 +147,62 @@ def _so1_config_status() -> dict[str, Any]:
     }
 
 
+def _wegame_config_status() -> dict[str, Any]:
+    values = {}
+    if management.APP_ENV_PATH.exists():
+        values = management._parse_env_values(
+            management.APP_ENV_PATH.read_text(encoding="utf-8-sig")
+        )
+
+    def effective(key: str, default: str = "") -> tuple[str, str]:
+        if key in values:
+            return values[key], "local_file"
+        raw = os.getenv(key)
+        if raw is not None:
+            return raw, "process_environment"
+        return default, "default"
+
+    raw_url, source = effective("WEGAME_GATEWAY_URL")
+    try:
+        url = normalize_wegame_gateway_url(raw_url)
+        url_state = "invalid" if str(raw_url or "").strip() and not url else "disabled"
+    except ValueError:
+        url = ""
+        url_state = "invalid"
+    if url:
+        url_state = "configured"
+    token, _token_source = effective("WEGAME_GATEWAY_TOKEN")
+    token_configured = bool(
+        str(token or "").strip() and str(token or "").strip() != "CHANGE_ME"
+    )
+
+    def timeout_value(key: str, default: int) -> int:
+        raw, _source = effective(key, str(default))
+        try:
+            return int(str(raw).strip())
+        except (TypeError, ValueError):
+            return default
+
+    gateway_timeout = timeout_value("WEGAME_GATEWAY_TIMEOUT", 60)
+    fallback_timeout = timeout_value("WEGAME_FALLBACK_TIMEOUT", 45)
+    return {
+        "enabled": bool(url),
+        "url": url,
+        "url_state": url_state,
+        "source": source,
+        "token_configured": token_configured,
+        "gateway_timeout": gateway_timeout,
+        "fallback_timeout": fallback_timeout,
+        "ready": bool(url and token_configured),
+        "read_only": True,
+    }
+
+
 def read_main_config() -> dict[str, Any]:
     _ensure_main_fields()
     result = _apply_missing_example_values(management.read_main_config())
     result["so1_config_status"] = _so1_config_status()
+    result["wegame_config_status"] = _wegame_config_status()
     return result
 
 

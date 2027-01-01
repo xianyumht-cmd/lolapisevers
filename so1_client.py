@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import time
+from datetime import datetime, timezone
 from services.service_quality import measured, observed_slot
 from typing import Any, Dict, Optional
 
@@ -10,7 +11,12 @@ from playwright.async_api import async_playwright, Browser, BrowserContext, Page
 
 
 class So1ClientError(Exception):
-    pass
+    """Explicit upstream/account rejection (never a retryable transport failure)."""
+
+    def __init__(self, message: str = "", *, code: str = "", status_code: int = 0):
+        super().__init__(message)
+        self.code = str(code or "")
+        self.status_code = int(status_code or 0)
 
 
 class So1TransientError(So1ClientError):
@@ -20,6 +26,354 @@ class So1TransientError(So1ClientError):
 LEGACY_BASIC_URL = "https://ww1.lolso1.com/game-lol/customize-summoner-basic-by-name-region"
 LEGACY_RANKED_URL = "https://ww1.lolso1.com/game-lol/origin-summoner-ranked-stats"
 LEGACY_HISTORY_URL = "https://ww1.lolso1.com/game-lol/customize-normal-match-history-simplified"
+
+
+def iso_timestamp_ms(value: Any) -> Optional[int]:
+    """Convert the new API's ISO-8601 timestamps (or epoch values) to epoch ms."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        stamp = int(value)
+        if stamp <= 0:
+            return None
+        return stamp if stamp >= 10_000_000_000 else stamp * 1000
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return int(parsed.timestamp() * 1000)
+    return None
+
+
+def _int_value(value: Any) -> Optional[int]:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def select_so1_candidate(resolve_data: Any, region_name: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Select the resolved server candidate, honouring an explicit region when given."""
+    source = resolve_data if isinstance(resolve_data, dict) else {}
+    candidates = [
+        candidate for candidate in (source.get("candidates") or [])
+        if isinstance(candidate, dict) and str(candidate.get("serverId") or "").strip()
+    ]
+    if not candidates:
+        return None
+    region = str(region_name or "").strip().casefold()
+    if region:
+        for candidate in candidates:
+            if region in {
+                str(candidate.get("serverId") or "").strip().casefold(),
+                str(candidate.get("serverName") or "").strip().casefold(),
+            }:
+                return candidate
+    recommended = str(source.get("recommendedServerId") or "").strip()
+    for candidate in candidates:
+        if str(candidate.get("serverId") or "").strip() == recommended:
+            return candidate
+    return candidates[0]
+
+
+def build_basic_from_resolve(resolve_data: Any, candidate: Any) -> Optional[Dict[str, Any]]:
+    source = resolve_data if isinstance(resolve_data, dict) else {}
+    selected = candidate if isinstance(candidate, dict) else {}
+    puuid = str(source.get("puuid") or "").strip()
+    server_id = str(selected.get("serverId") or source.get("recommendedServerId") or "").strip()
+    game_name = str(source.get("gameName") or "").strip()
+    tag_line = str(source.get("tagLine") or "").strip()
+    if not (puuid and server_id and game_name and tag_line):
+        return None
+    riot_id = str(source.get("riotId") or f"{game_name}#{tag_line}").strip()
+    basic: Dict[str, Any] = {
+        "puuid": puuid,
+        "gameName": game_name,
+        "tagLine": tag_line,
+        "_resolved_puuid": puuid,
+        "_resolved_server_id": server_id,
+        "name": riot_id,
+        "displayName": riot_id,
+        "summonerName": riot_id,
+    }
+    icon = _int_value(selected.get("profileIconId"))
+    if icon is not None:
+        basic["profileIconId"] = icon
+    level = _int_value(selected.get("level"))
+    if level is not None:
+        basic["level"] = level
+    stamp = iso_timestamp_ms(selected.get("lastGameAt"))
+    if stamp is not None:
+        basic["lastGameDate"] = stamp
+    if isinstance(selected.get("lastGameAt"), str) and selected.get("lastGameAt"):
+        basic["lastGameAt"] = selected["lastGameAt"]
+    return basic
+
+
+def _legacy_peer_participant(player: Dict[str, Any]) -> Dict[str, Any]:
+    champion_id = _int_value(player.get("championId"))
+    return {
+        "puuid": str(player.get("puuid") or "").strip(),
+        "teamId": _int_value(player.get("teamId")),
+        "championID": champion_id,
+        "championId": champion_id,
+        "championName": str(player.get("championName") or ""),
+        "individualPosition": str(player.get("position") or ""),
+        "riotIdGameName": str(player.get("gameName") or ""),
+        "riotIdTagline": str(player.get("tagLine") or ""),
+    }
+
+
+def _legacy_target_participant(
+    roster_player: Dict[str, Any],
+    self_obj: Dict[str, Any],
+    item: Dict[str, Any],
+    target_puuid: str,
+) -> Dict[str, Any]:
+    target = _legacy_peer_participant(roster_player)
+    target["puuid"] = target_puuid
+    target["isSelf"] = True
+    if not isinstance(self_obj, dict):
+        self_obj = {}
+    if self_obj:
+        team_id = _int_value(self_obj.get("teamId"))
+        if team_id is not None:
+            target["teamId"] = team_id
+        champion_id = _int_value(self_obj.get("championId"))
+        if champion_id is not None:
+            target["championID"] = champion_id
+            target["championId"] = champion_id
+        if self_obj.get("championName"):
+            target["championName"] = str(self_obj.get("championName"))
+        position = str(self_obj.get("position") or roster_player.get("position") or "")
+        if position:
+            target["individualPosition"] = position
+        champ_level = _int_value(self_obj.get("championLevel"))
+        if champ_level is not None:
+            target["champLevel"] = champ_level
+            target["championLevel"] = champ_level
+        kda = self_obj.get("kda") if isinstance(self_obj.get("kda"), dict) else {}
+        for key in ("kills", "deaths", "assists"):
+            value = _int_value(kda.get(key))
+            if value is not None:
+                target[key] = value
+        items = self_obj.get("items") if isinstance(self_obj.get("items"), list) else []
+        for index in range(7):
+            value = _int_value(items[index]) if index < len(items) else None
+            target[f"item{index}"] = value if value is not None else 0
+        spells = self_obj.get("summonerSpells") if isinstance(self_obj.get("summonerSpells"), list) else []
+        for index, key in enumerate(("spell1Id", "spell2Id")):
+            value = _int_value(spells[index]) if index < len(spells) else None
+            target[key] = value if value is not None else 0
+        runes = self_obj.get("runes") if isinstance(self_obj.get("runes"), dict) else {}
+        styles: list[Dict[str, Any]] = []
+        primary_tree = _int_value(runes.get("primaryTreeId"))
+        keystone = _int_value(runes.get("keystoneId"))
+        if primary_tree is not None:
+            styles.append({
+                "style": primary_tree,
+                "selections": ([{"perk": keystone}] if keystone is not None else []),
+            })
+        secondary_tree = _int_value(runes.get("secondaryTreeId"))
+        sub_perks = runes.get("subPerkIds") if isinstance(runes.get("subPerkIds"), list) else []
+        if secondary_tree is not None and sub_perks:
+            styles.append({
+                "style": secondary_tree,
+                "selections": [
+                    {"perk": perk} for perk in (_int_value(value) for value in sub_perks)
+                    if perk is not None
+                ],
+            })
+        if styles:
+            target["perks"] = {"styles": styles}
+        cs = self_obj.get("cs") if isinstance(self_obj.get("cs"), dict) else {}
+        for source_key, target_key in (("minions", "totalMinionsKilled"), ("neutral", "neutralMinionsKilled")):
+            value = _int_value(cs.get(source_key))
+            if value is not None:
+                target[target_key] = value
+        damage = self_obj.get("damage") if isinstance(self_obj.get("damage"), dict) else {}
+        value = _int_value(damage.get("toChampions"))
+        if value is not None:
+            target["totalDamageDealtToChampions"] = value
+        share = damage.get("share")
+        if isinstance(share, (int, float)) and not isinstance(share, bool):
+            target["damageShare"] = share
+        gold = self_obj.get("gold") if isinstance(self_obj.get("gold"), dict) else {}
+        value = _int_value(gold.get("earned"))
+        if value is not None:
+            target["goldEarned"] = value
+        share = gold.get("share")
+        if isinstance(share, (int, float)) and not isinstance(share, bool):
+            target["goldShare"] = share
+        vision = self_obj.get("vision") if isinstance(self_obj.get("vision"), dict) else {}
+        value = _int_value(vision.get("score"))
+        if value is not None:
+            target["visionScore"] = value
+        participation = self_obj.get("killParticipation")
+        if isinstance(participation, (int, float)) and not isinstance(participation, bool):
+            target["killParticipation"] = participation
+    if isinstance(item.get("win"), bool):
+        target["win"] = item["win"]
+    return target
+
+
+def build_legacy_payload_from_report(
+    report: Any,
+    resolve_data: Any = None,
+    candidate: Any = None,
+) -> Dict[str, Any]:
+    """Adapt the new /api/league/players/report model to the established raw contract."""
+    report_obj = report if isinstance(report, dict) else {}
+    resolve_obj = resolve_data if isinstance(resolve_data, dict) else {}
+    candidate_obj = candidate if isinstance(candidate, dict) else {}
+    profile = report_obj.get("profile") if isinstance(report_obj.get("profile"), dict) else {}
+    puuid = str(profile.get("puuid") or resolve_obj.get("puuid") or "").strip()
+    server_id = str(
+        profile.get("serverId")
+        or candidate_obj.get("serverId")
+        or resolve_obj.get("recommendedServerId")
+        or ""
+    ).strip()
+    game_name = str(profile.get("gameName") or resolve_obj.get("gameName") or "").strip()
+    tag_line = str(profile.get("tagLine") or resolve_obj.get("tagLine") or "").strip()
+    riot_id = str(
+        profile.get("riotId")
+        or resolve_obj.get("riotId")
+        or (f"{game_name}#{tag_line}" if game_name and tag_line else "")
+    ).strip()
+    basic: Dict[str, Any] = {
+        "puuid": puuid,
+        "gameName": game_name,
+        "tagLine": tag_line,
+        "_resolved_puuid": puuid,
+        "_resolved_server_id": server_id,
+        "name": riot_id,
+        "displayName": riot_id,
+        "summonerName": riot_id,
+    }
+    icon = _int_value(profile.get("profileIconId"))
+    if icon is None:
+        icon = _int_value(candidate_obj.get("profileIconId"))
+    if icon is not None:
+        basic["profileIconId"] = icon
+    level = _int_value(profile.get("level"))
+    if level is None:
+        level = _int_value(candidate_obj.get("level"))
+    if level is not None:
+        basic["level"] = level
+    matches_obj = report_obj.get("matches") if isinstance(report_obj.get("matches"), dict) else {}
+    raw_items = matches_obj.get("items") if isinstance(matches_obj.get("items"), list) else []
+    match_stamps = [
+        iso_timestamp_ms(item.get("playedAt"))
+        for item in raw_items if isinstance(item, dict)
+    ]
+    latest_match_ms = max((value for value in match_stamps if value is not None), default=None)
+    stamp = max(
+        (
+            value for value in (
+                iso_timestamp_ms(profile.get("lastGameAt")),
+                latest_match_ms,
+            ) if value is not None
+        ),
+        default=None,
+    )
+    if stamp is not None:
+        basic["lastGameDate"] = stamp
+    if isinstance(profile.get("lastGameAt"), str) and profile.get("lastGameAt"):
+        basic["lastGameAt"] = profile["lastGameAt"]
+    if isinstance(profile.get("privacy"), str) and profile.get("privacy"):
+        basic["privacy"] = profile["privacy"]
+
+    ranked_source = report_obj.get("ranked") if isinstance(report_obj.get("ranked"), dict) else {}
+    queues: list[Dict[str, Any]] = []
+    for key, queue_type in (("solo", "RANKED_SOLO_5x5"), ("flex", "RANKED_FLEX_SR")):
+        queue_source = ranked_source.get(key)
+        if not isinstance(queue_source, dict) or not queue_source.get("tier"):
+            continue
+        queue: Dict[str, Any] = {
+            "queueType": queue_type,
+            "tier": str(queue_source.get("tier") or ""),
+            "wins": _int_value(queue_source.get("wins")) or 0,
+            "losses": _int_value(queue_source.get("losses")) or 0,
+        }
+        division = queue_source.get("division") or queue_source.get("rank")
+        if division:
+            queue["rank"] = str(division)
+        lp = _int_value(queue_source.get("lp", queue_source.get("leaguePoints")))
+        if lp is not None:
+            queue["leaguePoints"] = lp
+        if ranked_source.get("highestTier"):
+            queue["highestTier"] = ranked_source["highestTier"]
+        previous = queue_source.get("previousTier") or ranked_source.get("previousSeasonTier")
+        if previous:
+            queue["previousSeasonEndTier"] = previous
+        queues.append(queue)
+
+    history: list[Dict[str, Any]] = []
+    seen_games: set[str] = set()
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        game_id = item.get("gameId")
+        if game_id is None:
+            continue
+        game_key = str(game_id)
+        if game_key in seen_games:
+            continue
+        platform = str(item.get("serverId") or server_id or "").strip()
+        if not platform:
+            continue
+        self_obj = item.get("self") if isinstance(item.get("self"), dict) else {}
+        roster = item.get("players") if isinstance(item.get("players"), list) else []
+        participants: list[Dict[str, Any]] = []
+        target_added = False
+        for roster_player in roster:
+            if not isinstance(roster_player, dict):
+                continue
+            is_target = bool(roster_player.get("isSelf")) or str(roster_player.get("puuid") or "").strip() == puuid
+            if is_target:
+                if target_added:
+                    continue
+                target_added = True
+                participants.append(_legacy_target_participant(roster_player, self_obj, item, puuid))
+            else:
+                participants.append(_legacy_peer_participant(roster_player))
+        if not target_added:
+            if not self_obj:
+                continue
+            participants.append(_legacy_target_participant({}, self_obj, item, puuid))
+        played_ms = iso_timestamp_ms(item.get("playedAt"))
+        duration = _int_value(item.get("gameDuration")) or 0
+        game: Dict[str, Any] = {
+            "gameId": game_id,
+            "platformId": platform,
+            "gameDuration": duration,
+            "queueId": _int_value(item.get("queueId")),
+            "gameMode": str(item.get("gameMode") or ""),
+            "participants": participants,
+        }
+        if played_ms is not None:
+            game["gameCreation"] = played_ms
+            game["gameEndTimestamp"] = played_ms + max(duration, 0) * 1000
+        history.append(game)
+        seen_games.add(game_key)
+
+    basic_ok = bool(puuid and server_id and game_name and tag_line)
+    return {
+        LEGACY_BASIC_URL: {"success": basic_ok, "data": basic if basic_ok else None},
+        LEGACY_RANKED_URL: {"success": True, "data": {"queues": queues}},
+        LEGACY_HISTORY_URL: {"success": True, "data": history},
+    }
 
 
 class So1Client:
@@ -106,13 +460,13 @@ class So1Client:
         try:
             result = await page.evaluate(
                 """async () => {
-                    const res = await fetch('https://r1.lolso1.com/user/me', {
+                    const res = await fetch('https://r1.lolso1.com/api/users/me', {
                         method: 'GET',
                         credentials: 'include',
                         cache: 'no-store'
                     })
                     const data = await res.json().catch(() => null)
-                    return !!(data && data.errCode === '0000' && data.data && data.data.username)
+                    return !!(res.ok && data && !data.error && (data.username || data.id))
                 }"""
             )
             return bool(result)
@@ -127,7 +481,7 @@ class So1Client:
         self.logger.info("so1 session is missing or expired, logging in")
         payload = await page.evaluate(
             """async ({account, password}) => {
-                const res = await fetch('https://r1.lolso1.com/user/login', {
+                const res = await fetch('https://r1.lolso1.com/api/sessions', {
                     method: 'POST',
                     credentials: 'include',
                     cache: 'no-store',
@@ -139,11 +493,14 @@ class So1Client:
             }""",
             {"account": self.username, "password": self.password},
         )
+        payload = payload if isinstance(payload, dict) else {}
         data = payload.get("data") if isinstance(payload, dict) else None
-        if not (isinstance(data, dict) and data.get("errCode") == "0000"):
+        if not (payload.get("ok") and isinstance(data, dict) and not data.get("error")
+                and (data.get("username") or data.get("id"))):
             msg = ""
             if isinstance(data, dict):
-                msg = str(data.get("message") or data.get("errCode") or "")
+                error = data.get("error") if isinstance(data.get("error"), dict) else {}
+                msg = str(error.get("code") or data.get("message") or "")
             raise So1ClientError(f"so1 login failed: {msg or payload}")
         await page.context.storage_state(path=self._state_path)
         if not await self._is_logged_in(page):
@@ -250,52 +607,7 @@ class So1Client:
                     if region_name:
                         await page.evaluate("(region) => window.localStorage.setItem('default-area', region)", region_name)
 
-                    try:
-                        raw = await self._query_summoner_via_signed_api(page, summoner_name)
-                        await context.storage_state(path=self._state_path)
-                        return raw
-                    except So1ClientError as exc:
-                        self.logger.info("signed api query unavailable, falling back to page search: %s", type(exc).__name__)
-                        last_error = str(exc)
-
-                    responses: Dict[str, Dict[str, Any]] = {}
-                    response_tasks = []
-
-                    def handle_response(response):
-                        if "r1.lolso1.com/league/player/" not in response.url:
-                            return
-                        if not any(key in response.url for key in ("server_info", "overview", "match_analysis")):
-                            return
-                        response_tasks.append(asyncio.create_task(self._parse_and_store_response(response, responses)))
-
-                    page.on("response", handle_response)
-
-                    inputs = page.locator("input")
-                    input_count = await inputs.count()
-                    if input_count < 1:
-                        raise So1ClientError("so1 search input was not found")
-                    await inputs.first.fill(summoner_name)
-                    await page.keyboard.press("Enter")
-
-                    for _ in range(max(int(self.timeout_ms / 500), 20)):
-                        await page.wait_for_timeout(500)
-                        if response_tasks:
-                            done, pending = await asyncio.wait(response_tasks, timeout=0.05)
-                            response_tasks = list(pending)
-                        if responses.get("overview") and responses.get("match_analysis"):
-                            break
-                        if responses.get("server_info") and not responses["server_info"].get("success", True):
-                            break
-
-                    if response_tasks:
-                        await asyncio.gather(*response_tasks, return_exceptions=True)
-
-                    raw = self._build_legacy_payload(responses)
-                    if not raw[LEGACY_BASIC_URL].get("success"):
-                        raise So1ClientError(self._extract_response_error(raw[LEGACY_BASIC_URL]) or "so1 player lookup failed")
-                    if not raw[LEGACY_HISTORY_URL].get("success"):
-                        raise So1ClientError(self._extract_response_error(raw[LEGACY_HISTORY_URL]) or "so1 match history lookup failed")
-
+                    raw = await self._query_summoner_via_signed_api(page, summoner_name, region_name)
                     await context.storage_state(path=self._state_path)
                     return raw
                 except So1ClientError as exc:
@@ -320,133 +632,72 @@ class So1Client:
             raise So1ClientError(f"so1 query failed after retries: {last_error or 'unknown error'}")
 
     @measured("upstream")
-    async def _query_summoner_via_signed_api(self, page: Page, summoner_name: str) -> Dict[str, Any]:
+    async def _query_summoner_via_signed_api(
+        self, page: Page, summoner_name: str, region_name: Optional[str] = None
+    ) -> Dict[str, Any]:
         game_name, tag_line = self._split_riot_id(summoner_name)
         if not game_name or not tag_line:
-            raise So1ClientError("signed api requires Riot ID format: name#tag")
+            raise So1ClientError("so1 api requires Riot ID format: name#tag")
 
         payload = await page.evaluate(
-            """async ({gameName, tagLine}) => {
-                const API_BASE_URL = 'https://r1.lolso1.com'
-                const SIGN_KEY = 'bnGke6jCHJLKvPt9N4DRhMCLCj9TVYG9'
-                const encoder = new TextEncoder()
-
-                const hex = (bytes) => [...new Uint8Array(bytes)]
-                    .map((byte) => byte.toString(16).padStart(2, '0'))
-                    .join('')
-
-                const stableStringify = (value) => {
-                    if (value == null) return ''
-                    if (value instanceof Date) return JSON.stringify(value.toISOString())
-                    if (Array.isArray(value)) {
-                        return `[${value.map((item) => stableStringify(item) || 'null').join(',')}]`
-                    }
-                    if (typeof value === 'object') {
-                        return `{${Object.keys(value)
-                            .sort()
-                            .filter((key) => value[key] !== undefined)
-                            .map((key) => `${JSON.stringify(key)}:${stableStringify(value[key]) || 'null'}`)
-                            .join(',')}}`
-                    }
-                    return JSON.stringify(value)
-                }
-
-                const sha256 = async (text) => {
-                    const digest = await crypto.subtle.digest('SHA-256', encoder.encode(text))
-                    return hex(digest)
-                }
-
-                const hmacSha256 = async (key, text) => {
-                    const cryptoKey = await crypto.subtle.importKey(
-                        'raw',
-                        encoder.encode(key),
-                        {name: 'HMAC', hash: 'SHA-256'},
-                        false,
-                        ['sign']
-                    )
-                    const signature = await crypto.subtle.sign('HMAC', cryptoKey, encoder.encode(text))
-                    return hex(signature)
-                }
-
-                const nonce = () => {
-                    const bytes = new Uint8Array(16)
-                    crypto.getRandomValues(bytes)
-                    return [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')
-                }
-
-                const signedPost = async (path, body) => {
-                    const bodyText = JSON.stringify(body)
-                    const bodyHash = await sha256(stableStringify(body))
-                    const timestamp = String(Math.floor(Date.now() / 1000))
-                    const requestNonce = nonce()
-                    const signBase = ['v1', 'POST', path, '', bodyHash, timestamp, requestNonce].join('\\n')
-                    const signature = await hmacSha256(SIGN_KEY, signBase)
-                    const response = await fetch(`${API_BASE_URL}${path}`, {
+            """async ({gameName, tagLine, region}) => {
+                const API = 'https://r1.lolso1.com'
+                const post = async (path, body) => {
+                    const response = await fetch(`${API}${path}`, {
                         method: 'POST',
                         credentials: 'include',
                         cache: 'no-store',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'x-leso-sign-version': 'v1',
-                            'x-leso-timestamp': timestamp,
-                            'x-leso-nonce': requestNonce,
-                            'x-leso-signature': signature
-                        },
-                        body: bodyText
+                        headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
+                        body: JSON.stringify(body)
                     })
                     const text = await response.text()
                     let data = null
-                    try {
-                        data = text ? JSON.parse(text) : null
-                    } catch {
-                        data = {message: text}
-                    }
+                    try { data = text ? JSON.parse(text) : null } catch { data = {message: text} }
                     return {ok: response.ok, status: response.status, data}
                 }
-
-                const serverInfo = await signedPost('/league/player/server_info', {gameName, tagLine})
-                const serverData = serverInfo && serverInfo.data && serverInfo.data.data
-                    ? serverInfo.data.data
-                    : null
-                const serverId = serverData && serverData.serverId
-                const puuid = serverData && serverData.puuid
-                if (!serverInfo.ok || !serverId || !puuid) {
-                    return {ok: false, stage: 'server_info', server_info: serverInfo.data, status: serverInfo.status}
+                const resolve = await post('/api/league/players/resolve', {gameName, tagLine})
+                if (!resolve.ok || !resolve.data || !resolve.data.puuid) {
+                    return {ok: false, stage: 'resolve', resolve: resolve.data, status: resolve.status}
                 }
-
-                const [overview, matchAnalysis] = await Promise.all([
-                    signedPost('/league/player/overview', {serverId, puuid}),
-                    signedPost('/league/player/match_analysis', {serverId, puuid, page: 1, size: 15, tag: -1})
-                ])
-                return {
-                    ok: overview.ok && matchAnalysis.ok,
-                    stage: overview.ok && matchAnalysis.ok ? 'done' : 'detail',
-                    server_info: serverInfo.data,
-                    overview: overview.data,
-                    match_analysis: matchAnalysis.data,
-                    statuses: {
-                        server_info: serverInfo.status,
-                        overview: overview.status,
-                        match_analysis: matchAnalysis.status
-                    }
+                const candidates = Array.isArray(resolve.data.candidates) ? resolve.data.candidates : []
+                const wanted = String(region || '').trim().toLowerCase()
+                let candidate = null
+                if (wanted) {
+                    candidate = candidates.find((item) =>
+                        String(item.serverId || '').toLowerCase() === wanted
+                        || String(item.serverName || '').toLowerCase() === wanted
+                    ) || null
                 }
+                if (!candidate) {
+                    candidate = candidates.find((item) =>
+                        String(item.serverId || '') === String(resolve.data.recommendedServerId || '')
+                    ) || candidates[0] || null
+                }
+                const serverId = candidate && candidate.serverId
+                const puuid = resolve.data.puuid
+                if (!serverId) {
+                    return {ok: false, stage: 'resolve', resolve: resolve.data, status: resolve.status}
+                }
+                const report = await post('/api/league/players/report', {
+                    serverId, puuid, gameMode: 'all', page: 1, pageSize: 20,
+                    timezone: 'Asia/Shanghai', forceRefresh: false
+                })
+                if (!report.ok || !report.data || !report.data.report) {
+                    return {ok: false, stage: 'report', report: report.data, status: report.status}
+                }
+                return {ok: true, resolve: resolve.data, candidate, report: report.data}
             }""",
-            {"gameName": game_name, "tagLine": tag_line},
+            {"gameName": game_name, "tagLine": tag_line, "region": str(region_name or "")},
         )
         if not isinstance(payload, dict) or not payload.get("ok"):
             stage = payload.get("stage") if isinstance(payload, dict) else "unknown"
-            raise So1ClientError(f"signed api query failed at {stage}")
-
-        responses = {
-            "server_info": self._unwrap_new_response(payload.get("server_info")),
-            "overview": self._unwrap_new_response(payload.get("overview")),
-            "match_analysis": self._unwrap_new_response(payload.get("match_analysis")),
-        }
-        raw = self._build_legacy_payload(responses)
+            raise So1ClientError(f"so1 api query failed at {stage}")
+        report_response = payload.get("report") if isinstance(payload.get("report"), dict) else {}
+        raw = build_legacy_payload_from_report(
+            report_response.get("report"), payload.get("resolve"), payload.get("candidate")
+        )
         if not raw[LEGACY_BASIC_URL].get("success"):
-            raise So1ClientError(self._extract_response_error(raw[LEGACY_BASIC_URL]) or "signed api player lookup failed")
-        if not raw[LEGACY_HISTORY_URL].get("success"):
-            raise So1ClientError(self._extract_response_error(raw[LEGACY_HISTORY_URL]) or "signed api match history lookup failed")
+            raise So1ClientError("so1 player lookup failed")
         return raw
 
     def _split_riot_id(self, summoner_name: str) -> tuple[str, str]:

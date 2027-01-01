@@ -8,6 +8,7 @@ from core.context import create_app_context
 from services.service_quality import QualityWriter, configure_so1
 from services.storage_governance import StorageWorker
 from services.target_file_watch_runtime import create_target_file_watch_service
+from services.wegame_gateway_client import wrap_so1_with_wegame_fallback
 
 
 @asynccontextmanager
@@ -27,6 +28,16 @@ async def lifespan(app: FastAPI):
 
     try:
         ctx = create_app_context(config=app.state.config)
+        try:
+            ctx.so1_client = wrap_so1_with_wegame_fallback(
+                ctx.so1_client,
+                gateway_url=ctx.config.wegame_gateway_url,
+                gateway_token=ctx.config.wegame_gateway_token,
+                gateway_timeout=ctx.config.wegame_gateway_timeout,
+                fallback_timeout=ctx.config.wegame_fallback_timeout,
+            )
+        except Exception as exc:
+            logger.warning("wegame fallback init failed: %s", type(exc).__name__)
         app.state.ctx = ctx
         app.state.so1_client = ctx.so1_client
         client = ctx.so1_client

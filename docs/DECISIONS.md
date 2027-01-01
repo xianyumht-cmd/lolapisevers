@@ -1,5 +1,17 @@
 # Technical decisions
 
+## 2027-01-01 — 临时限定 pip-audit 例外：Pillow CVE-2026-137940
+
+- Decision: 在 Pillow 13.1.0 发布前，`tests.yml` 与 V3 构建 workflow 的 `pip_audit --strict` 仅对 `CVE-2026-137940` 增加 `--ignore-vuln`；其余依赖审计保持严格。
+- Reasons: 当前 PyPI 最新 Pillow 仍是 13.0.0，13.1.0 尚未发布。NVD 描述该漏洞位于 `ImageMath` 的 `DIV_I`/`MOD_I` 整数除法/取模。仓库代码没有导入 `ImageMath`，也不使用这两个操作符，当前不可达。
+- Consequences: 一旦 Pillow 13.1.0（或更高修复版）可用，应升级 `requirements.txt` 并移除两处 `--ignore-vuln`。若未来引入 `ImageMath` 除法/取模，必须先升级 Pillow。
+
+## 2027-01-01 — WeGame 作为 So1 查战绩失败时的可选兜底 provider
+
+- Decision: 保留 So1 为主 provider；仅当 So1 战绩查询抛异常或返回不可用战绩载荷时，调用已登录 WeGame 机器的 LOL 助手网关 `/wegame/cross_raw`，把结果投影为现有 legacy basic/ranked/history 三键结构。`query_profile` 使用 `/wegame/basic` 做同类兜底。`WEGAME_GATEWAY_URL` 为空时完全不改变现有行为。
+- Reasons: So1 对隐藏玩家可以成功返回 `privacy=PRIVATE`，WeGame 对隐藏玩家固定拒绝 `8000021`，因此兜底不能取代 So1 主路径；WeGame 只提供近期对局且 `puuid` 实为 WeGame openid，不能与 So1 的 Riot puuid 历史快照混用。
+- Consequences: 兜底结果在 basic 中携带 `_resolved_provider=wegame`（`_resolved_` 前缀使其不会出现在对外 raw 输出），`query_cross` 不将这类结果写入 So1 历史快照，也不参与 So1 的 partial-history 快照恢复。配置面纳入 `AppConfig`、`ops/app_env.example.ps1` 与 6178 主配置 WebUI/管理 API；启用 URL 时必须配置 Token，Token 只显示配置状态。WeGame 回退失败仍以 `So1ClientError` 收敛到原有“战绩查询暂不可用”503 语义。
+
 ## 2026-12-04 — WeGame 处罚领域契约与低覆盖率回退
 
 - Decision: 为实际 JudgeLogin HTTPS 端点内置 v2 语义解析，并由有效配置自动显示该模式；不以可编辑的 Provider ID 或旧固定规则判定。保留用户启用状态、顺序、请求参数和密钥设置。

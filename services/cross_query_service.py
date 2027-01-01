@@ -17,6 +17,7 @@ from services.lol_static import (
     REGION_CODE_NAMES, format_last_game_activity, get_static_lol_data,
     last_game_timestamp_ms, resolve_region_display,
 )
+from services.wegame_gateway_client import WEGAME_PROVIDER_FIELD, WEGAME_PROVIDER_VALUE
 from so1_client import So1ClientError
 from services.storage_governance import SNAPSHOT_MAX_AGE_DAYS
 
@@ -355,7 +356,13 @@ async def query_cross(ctx: AppContext, *, name: str, region: Optional[str], outp
             _schedule_static_refresh(ctx, state)
             # Preserve existing persistent retention eligibility; a fresh
             # successful response need not be retained as historical data.
-            if basic.get("privacy") == "PUBLIC":
+            # WeGame fallback results use WeGame's openid as puuid and a
+            # different history window, so they stay out of the So1 snapshot
+            # namespace and can never overwrite or masquerade as So1 history.
+            if (
+                basic.get("privacy") == "PUBLIC"
+                and basic.get(WEGAME_PROVIDER_FIELD) != WEGAME_PROVIDER_VALUE
+            ):
                 _queue_snapshot(ctx, state, name=name, region=region_str, payload=pretty,
                                 binding=_identity_binding(basic))
             return response

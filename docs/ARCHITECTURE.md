@@ -59,6 +59,29 @@ The task action contains no GitHub credential. GitHub Release Token use ends at 
 
 Separate worker-owned HTTP Sessions from private account cookie snapshots. Authentication refresh may serialize state updates, but the query body does not hold an account-wide lock. Readiness checks transport and authentication separately, without login or account rotation. Session initialization belongs to startup or the explicit existing admin action, not the readiness route. Preserve the existing V3 field names and readiness assertions; transport reachability alone is not authenticated readiness.
 
+## WeGame battle-history fallback provider
+
+`core.lifespan` wraps the configured So1 client with `services.wegame_gateway_client.HybridSo1Client` only when `WEGAME_GATEWAY_URL` is configured; otherwise the original client object is returned unchanged. Attribute access (`transport`, `_accounts`, `_max_concurrent_pages`, browser lifecycle, `check_readiness`, manual login) stays delegated to the primary So1 client, so readiness continues to describe So1 rather than the optional fallback.
+
+Data flow for battle history:
+
+```text
+query_cross / query_cross_time
+        |
+        v
+HybridSo1Client ---- primary success / recoverable partial ----> So1 raw (unchanged)
+        |
+        +-- primary exception or unusable payload
+        v
+WeGameSo1Adapter -> WeGameGatewayClient -> LAN gateway /wegame/cross_raw or /wegame/basic
+        |
+        +-- legacy basic/ranked/history (basic marked _resolved_provider=wegame)
+        v
+consume_cross_raw -> validate_battle_identity -> build_cross_pretty
+```
+
+The fallback gateway runs on a Windows host with a logged-in WeGame client. Its results are bounded to the recent WeGame window and use the WeGame openid in the legacy `puuid` slot. The marker keeps them out of the So1 snapshot namespace: `query_cross` serves a fresh WeGame fallback response but never writes or replaces a So1 history snapshot with it, and recoverable So1 partial-history snapshots keep their existing behavior. The gateway URL, Token, HTTP timeout and total fallback timeout are validated in `core/config.py`; the Token is never logged or returned by the WebUI/admin summaries.
+
 
 ## Passive service quality
 
